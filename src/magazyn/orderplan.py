@@ -30,9 +30,17 @@ In money, with the shelf price p and the gross margin m of the client:
 
 The same accounting is run on the test folds with the demand that actually
 occurred, so the expected values can be checked against realised ones.
+
+A buyer orders by the calendar, so the yearly plan is also laid out by month
+(`month_table`, `allocate`): the weeks of the plan year are split over calendar
+months by their days, and each product's yearly quantity is divided in whole
+units that add up to it. The units sold in the same weeks a year earlier are
+laid out the same way, so the two can be read side by side.
 """
 
 from __future__ import annotations
+
+import datetime as dt
 
 import numpy as np
 
@@ -113,3 +121,61 @@ def realised_effect(plan: np.ndarray, last_year: np.ndarray, demand: np.ndarray)
 def money(gained: np.ndarray, avoided: np.ndarray, price: np.ndarray, margin: float):
     """(profit on additional sales, purchase cost of stock avoided), per product."""
     return gained * price * margin, avoided * price * (1 - margin)
+
+
+def month_table(plan_start: dt.date, horizon: int) -> tuple[list[dict], np.ndarray]:
+    """The calendar months of the plan year, and the days of every plan week that fall in each.
+
+    Returns the months in order (`key` 'YYYY-MM', first and last day inside the plan year, number
+    of days) and the integer matrix days[month, week]; every week's column adds up to 7.
+    """
+    months: list[dict] = []
+    rows: list[list[int]] = []
+    index: dict[str, int] = {}
+    for w in range(horizon):
+        for k in range(7):
+            day = plan_start + dt.timedelta(days=7 * w + k)
+            key = f"{day.year:04d}-{day.month:02d}"
+            if key not in index:
+                index[key] = len(months)
+                months.append({"key": key, "start": str(day), "end": str(day), "days": 0})
+                rows.append([0] * horizon)
+            m = index[key]
+            months[m]["end"] = str(day)
+            months[m]["days"] += 1
+            rows[m][w] += 1
+    return months, np.array(rows, dtype=np.int64)
+
+
+def allocate(total: np.ndarray, weekly: np.ndarray, days: np.ndarray) -> np.ndarray:
+    """Divide whole yearly quantities over the months, in whole units that add up to them.
+
+    `weekly` (products x weeks, non-negative whole numbers) is the weekly shape of each product and
+    `days` (months x weeks) comes from `month_table`. A week counts towards a month with the share
+    of its days that lie in it, so the exact share of a month is
+
+        total x sum_w(days[m, w] x weekly[w]) / (7 x sum_w weekly[w])
+
+    Every month gets the whole part of its share; the units still missing go, one each, to the
+    months with the largest remainders (the earlier month on a tie). The arithmetic is done in
+    whole numbers, so anyone can reproduce the result exactly. A product without a weekly shape
+    (all zeros) is spread by the number of days in each month.
+    """
+    total = np.asarray(total, dtype=np.int64)
+    weekly = np.asarray(weekly, dtype=np.int64)
+    days = np.asarray(days, dtype=np.int64)
+    if (total < 0).any() or (weekly < 0).any():
+        raise ValueError("quantities and weekly shapes must not be negative")
+    share = weekly @ days.T  # products x months, in sevenths of the weekly unit
+    whole = 7 * weekly.sum(axis=1)
+    flat = whole == 0
+    share[flat] = days.sum(axis=1)
+    whole[flat] = days.sum()
+    exact = total[:, None] * share
+    base = exact // whole[:, None]
+    remainder = exact - base * whole[:, None]
+    missing = total - base.sum(axis=1)
+    order = np.argsort(-remainder, axis=1, kind="stable")  # largest remainder first, earlier month on a tie
+    rank = np.empty_like(order)
+    np.put_along_axis(rank, order, np.broadcast_to(np.arange(days.shape[0]), order.shape), axis=1)
+    return base + (rank < missing[:, None])

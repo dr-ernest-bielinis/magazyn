@@ -387,6 +387,42 @@ def main(m5: Path, res_dir: Path) -> bool:
                     abs(scope["less"]["n"] - (sel & (direction < 0)).sum()), abs(scope["more"]["n"] - (sel & (direction > 0)).sum()), abs(scope["plan_units"] - Q[sel].sum()))
     rep.check("largest gap in the totals of a department or a segment", worst, 0.0, tol=1e-6)
 
+    # ---- the plan by calendar month ------------------------------------------------------------------
+    print("The plan by month")
+    month_keys, days = [], []
+    for w in range(H):
+        for k in range(7):
+            day_ = plan_start + dt.timedelta(days=7 * w + k)
+            key = f"{day_.year}-{day_.month:02d}"
+            if key not in month_keys:
+                month_keys.append(key)
+                days.append([0] * H)
+            days[month_keys.index(key)][w] += 1
+
+    def by_month(total: int, shape: list[int]) -> list[int]:
+        """Whole units per month that add up to `total`: the whole parts first, then the largest remainders."""
+        share = [sum(d_ * v for d_, v in zip(row, shape)) for row in days]
+        whole = 7 * sum(shape)
+        if whole == 0:  # no weekly shape: by the number of days
+            share, whole = [sum(row) for row in days], 7 * H
+        base = [total * v // whole for v in share]
+        rest = [total * v % whole for v in share]
+        for m in sorted(range(len(days)), key=lambda m: (-rest[m], m))[: total - sum(base)]:
+            base[m] += 1
+        return base
+
+    # the shape of a product is its published weekly plan (hundredths of a unit); last year's weeks come from the raw file
+    plan_m = [by_month(int(q_), [int(v) for v in row]) for q_, row in zip(Q, P["weekly"])]
+    last_m = [by_month(int(b_), [int(v) for v in row]) for b_, row in zip(B, weekly[:, T - H : T])]
+    rep.check("months of the plan year", " ".join(month_keys), " ".join(m["key"] for m in R["data"]["months"]))
+    rep.check("days of the plan year in each month", str([sum(row) for row in days]), str([m["days"] for m in R["data"]["months"]]))
+    rep.check("days of every plan week in every month", "identical" if days == R["calendar"]["month_days"] else "different", "identical")
+    rep.check("plan of every product in every month", "identical" if plan_m == P["plan_months"] else "different", "identical")
+    rep.check("units sold a year earlier, every product in every month", "identical" if last_m == P["last_months"] else "different", "identical")
+    adds_up = all(sum(a) == p_ and sum(b) == l_ for a, b, p_, l_ in zip(P["plan_months"], P["last_months"], P["plan"], P["last_year"]))
+    rep.check("months of every product add up to its yearly plan and to its last year", "yes" if adds_up else "no", "yes")
+    rep.check("plan units of all months", float(sum(map(sum, plan_m))), tot["plan_units"])
+
     # ---- accuracy ---------------------------------------------------------------------------------
     print("Accuracy")
     A, Ft, Fg, Bl, full = [], [], [], [], []

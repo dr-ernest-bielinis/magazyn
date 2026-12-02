@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+
 import numpy as np
 import pytest
 
@@ -109,3 +111,50 @@ def test_expected_effect_matches_a_direct_simulation():
     # demand is 5, 10 or 15. Order 14 sells 5, 10, 14 (mean 29/3); order 10 sells 5, 10, 10 (mean 25/3)
     assert gained[0] == pytest.approx(25 / 3 - 29 / 3)
     assert avoided[0] == pytest.approx((14 - 29 / 3) - (10 - 25 / 3))
+
+
+def test_month_table_splits_the_weeks_of_the_plan_year_by_their_days():
+    # the plan year of the M5 data: 52 weeks from Saturday 21 May 2016
+    months, days = op.month_table(dt.date(2016, 5, 21), 52)
+    assert [m["key"] for m in months] == ["2016-05", "2016-06", "2016-07", "2016-08", "2016-09", "2016-10", "2016-11",
+                                          "2016-12", "2017-01", "2017-02", "2017-03", "2017-04", "2017-05"]
+    assert (months[0]["start"], months[0]["end"], months[0]["days"]) == ("2016-05-21", "2016-05-31", 11)
+    assert (months[-1]["start"], months[-1]["end"], months[-1]["days"]) == ("2017-05-01", "2017-05-19", 19)
+    assert [m["days"] for m in months][1:-1] == [30, 31, 31, 30, 31, 30, 31, 31, 28, 31, 30]
+    assert days.shape == (13, 52) and (days.sum(axis=0) == 7).all() and days.sum() == 364
+    assert days.sum(axis=1).tolist() == [m["days"] for m in months]
+    # the week of 28 May to 3 June 2016 has four days in May and three in June
+    assert days[:2, 1].tolist() == [4, 3]
+
+
+def test_allocate_by_hand():
+    # two weeks from Saturday 28 May 2016: May holds 4 days of the first week, June the other 10 days
+    _, days = op.month_table(dt.date(2016, 5, 28), 2)
+    assert days.tolist() == [[4, 0], [3, 7]]
+    # weekly shape 0.70 and 0.30: May gets 10 x 4 x 70 / (7 x 100) = 4 units, June the other 6
+    assert op.allocate([10], [[70, 30]], days).tolist() == [[4, 6]]
+    # equal weeks, 3 units: exact shares 0.857 and 2.143; whole parts 0 and 2; the unit left goes to May
+    assert op.allocate([3], [[50, 50]], days).tolist() == [[1, 2]]
+    # on a tie the earlier month gets the unit
+    assert op.allocate([1], [[1, 1]], [[7, 0], [0, 7]]).tolist() == [[1, 0]]
+    # no weekly shape: by the number of days, here 14 and 7
+    assert op.allocate([3], [[0, 0, 0]], [[7, 7, 0], [0, 0, 7]]).tolist() == [[2, 1]]
+    # nothing to order stays nothing
+    assert op.allocate([0], [[5, 9]], days).tolist() == [[0, 0]]
+    with pytest.raises(ValueError):
+        op.allocate([-1], [[1, 1]], days)
+
+
+def test_allocate_adds_up_and_stays_within_one_unit_of_the_exact_share():
+    rng = np.random.default_rng(11)
+    _, days = op.month_table(dt.date(2016, 5, 21), 52)
+    total = rng.integers(0, 5000, size=400)
+    weekly = rng.integers(0, 900, size=(400, 52)) * (rng.random((400, 52)) < 0.6)
+    weekly[:5] = 0  # products without a weekly shape
+    got = op.allocate(total, weekly, days)
+    assert (got >= 0).all() and (got.sum(axis=1) == total).all()
+    whole = weekly.sum(axis=1)
+    share = np.where(whole[:, None] > 0, (weekly @ days.T) / np.maximum(7 * whole[:, None], 1), days.sum(axis=1) / 364)
+    assert np.abs(got - total[:, None] * share).max() < 1
+    # the same input gives the same output, and the order of the products does not matter
+    assert (op.allocate(total[::-1], weekly[::-1], days) == got[::-1]).all()

@@ -839,6 +839,14 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
         })
     validation = events.validate(prep.cal)
 
+    # --- the plan by calendar month ------------------------------------------------------
+    # The published weekly values give each product its shape; whole units that add up to the yearly
+    # plan. The units sold in the same weeks a year earlier are laid out over the same months.
+    weekly_pub = np.rint(future * 100).astype(np.int64)  # hundredths of a unit, as published below
+    months, month_days = op.month_table(dt.date.fromisoformat(str(plan_start)[:10]), H)
+    plan_months = op.allocate(np.rint(Q).astype(np.int64), weekly_pub, month_days)
+    last_months = op.allocate(np.rint(B).astype(np.int64), np.rint(y[:, T - H :]).astype(np.int64), month_days)
+
     step = cfg.history_step
     periods = T // step
     products = {
@@ -858,7 +866,9 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
         "avoided": _r(avoided, UNIT_DECIMALS),
         "low": _r(lo, 0),
         "high": _r(hi, 0),
-        "weekly": _r(future * 100, 0),  # hundredths of a unit
+        "weekly": weekly_pub.tolist(),  # hundredths of a unit
+        "plan_months": plan_months.tolist(),  # the plan in whole units per calendar month; adds up to `plan`
+        "last_months": last_months.tolist(),  # units sold in the same weeks a year earlier; adds up to `last_year`
         # the whole past in totals of `history_step` weeks, the last one ending with the data
         "history": _r(y[:, T - periods * step :].reshape(n, periods, step).sum(axis=2), 0),
     }
@@ -885,12 +895,13 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
             "n_plan": int(in_plan.sum()), "n_comparable": int(comparable.sum()),
             "n_new": int((status == 1).sum()), "n_not_planned": int((status == 2).sum()),
             "history_step": step,
+            "months": months,
         },
         "totals": totals,
         "segments": {"cells": cells, "abc": list(segments.ABC), "patterns": list(segments.PATTERNS),
                      "abc_cuts": list(cfg.abc_cuts), "adi_cut": cfg.adi_cut, "cv2_cut": cfg.cv2_cut, "window_weeks": H},
         "calendar": {"weeks": cal_rows, "validation": validation, "latitude": LATITUDE_CA,
-                     "moves": calendar_moves(weeks, T)},
+                     "moves": calendar_moves(weeks, T), "month_days": month_days.tolist()},
         "scopes": scopes,
         "products": products,
         "spread": {
@@ -927,7 +938,7 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
 
 
 def write_tables(results: dict, out_dir: Path) -> None:
-    """The plan as two plain CSV files next to plan.json: per product, and per product and week."""
+    """The plan as plain CSV files next to plan.json: per product, per product and week, per product and month."""
     P = results["products"]
     depts = results["data"]["dept_names"]
     status = {0: "plan", 1: "new", 2: "not planned"}
@@ -945,7 +956,18 @@ def write_tables(results: dict, out_dir: Path) -> None:
     weekly = pd.DataFrame(np.array(P["weekly"], dtype=float) / 100, columns=cols)
     weekly.insert(0, "dept_id", [depts[j] for j in P["dept"]])
     weekly.insert(0, "item_id", P["id"])
-    weekly[np.array(P["status"]) != 2].to_csv(out_dir / "plan_weeks.csv", index=False)
+    planned = np.array(P["status"]) != 2
+    weekly[planned].to_csv(out_dir / "plan_weeks.csv", index=False)
+    keys = [m["key"] for m in results["data"]["months"]]
+    plan_m, last_m = np.array(P["plan_months"]), np.array(P["last_months"])
+    monthly = pd.DataFrame({"item_id": P["id"], "dept_id": [depts[j] for j in P["dept"]]})
+    monthly["recommendation"] = [
+        "not planned" if s == 2 else "new" if s == 1 else ("less", "same", "more")[int(np.sign(q - b)) + 1]
+        for s, q, b in zip(P["status"], P["plan"], P["last_year"])]
+    for m, key in enumerate(keys):
+        monthly[f"{key}_plan"] = plan_m[:, m]
+        monthly[f"{key}_year_before"] = last_m[:, m]
+    monthly[planned].to_csv(out_dir / "plan_months.csv", index=False)
 
 
 def run_plan(m5_path: str | Path, out_dir: str | Path, cfg: PlanConfig | None = None, log=print) -> Path:
@@ -968,5 +990,5 @@ def run_plan(m5_path: str | Path, out_dir: str | Path, cfg: PlanConfig | None = 
     path = out_dir / "plan.json"
     path.write_text(json.dumps(results, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     write_tables(results, out_dir)
-    log(f"Wrote {path} ({path.stat().st_size / 1e6:.1f} MB), plan_products.csv, plan_weeks.csv")
+    log(f"Wrote {path} ({path.stat().st_size / 1e6:.1f} MB), plan_products.csv, plan_weeks.csv, plan_months.csv")
     return path

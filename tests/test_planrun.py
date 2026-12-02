@@ -452,6 +452,46 @@ def test_first_week_of_every_product(plan, parts):
     assert all(y[i, first[i]] > 0 and not y[i, : first[i]].any() for i in np.flatnonzero(sold))
 
 
+def test_months_follow_from_the_published_weeks(plan, parts):
+    """The plan by month can be rebuilt from the published values with plain whole-number arithmetic."""
+    R = plan["results"]
+    P, months, days = R["products"], R["data"]["months"], R["calendar"]["month_days"]
+    assert len(months) == len(days) and all(len(row) == H for row in days)
+    assert all(sum(days[m][w] for m in range(len(months))) == 7 for w in range(H))
+    assert months[0]["start"] == R["data"]["plan_start"] and months[-1]["end"] == R["data"]["plan_end"]
+    assert [sum(row) for row in days] == [m["days"] for m in months]
+    T = R["data"]["n_weeks"]
+    last = parts["prep"].fb.y[:, T - H :]  # the weeks of last year, in units
+
+    def by_hand(total, weekly):
+        share = [sum(d * w for d, w in zip(row, weekly)) for row in days]
+        whole = 7 * sum(weekly)
+        if whole == 0:
+            share, whole = [sum(row) for row in days], sum(map(sum, days))
+        base = [total * v // whole for v in share]
+        rest = [total * v - b * whole for v, b in zip(share, base)]
+        for m in sorted(range(len(days)), key=lambda m: (-rest[m], m))[: total - sum(base)]:
+            base[m] += 1
+        return base
+
+    for i in range(len(P["id"])):
+        assert sum(P["plan_months"][i]) == P["plan"][i] and sum(P["last_months"][i]) == P["last_year"][i]
+        assert P["plan_months"][i] == by_hand(P["plan"][i], P["weekly"][i])
+        assert P["last_months"][i] == by_hand(P["last_year"][i], [int(v) for v in last[i]])
+    assert (np.array(P["status"]) == 2).sum() == 0 or all(
+        sum(P["plan_months"][i]) == 0 for i in range(len(P["id"])) if P["status"][i] == 2)
+    table = pd.read_csv(plan["dir"] / "plan_months.csv")
+    keep = [i for i in range(len(P["id"])) if P["status"][i] != 2]
+    assert table["item_id"].tolist() == [P["id"][i] for i in keep]
+    for m, month in enumerate(months):
+        assert table[f"{month['key']}_plan"].tolist() == [P["plan_months"][i][m] for i in keep]
+        assert table[f"{month['key']}_year_before"].tolist() == [P["last_months"][i][m] for i in keep]
+    words = {0: {-1: "less", 0: "same", 1: "more"}, 1: "new"}
+    for row, i in zip(table["recommendation"], keep):
+        want = words[1] if P["status"][i] == 1 else words[0][int(np.sign(P["plan"][i] - P["last_year"][i]))]
+        assert row == want
+
+
 def test_calendar_of_the_results(plan):
     res = plan["results"]
     cal = res["calendar"]
