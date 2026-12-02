@@ -17,7 +17,8 @@ from .report import UNICODE_RANGE
 
 FONT_FAMILY = "Instrument Sans"  # SIL Open Font License 1.1, see assets/fonts/OFL-InstrumentSans.txt
 FONT_FILE = "instrument-sans-{subset}-wdth-normal.woff2"  # one variable file per subset: weight 400-700, width 75-100%
-SCRIPTS = ("app.i18n.js", "app.core.js", "app.views.js")  # names in both languages, then the engine, then the views
+# names in both languages, the engine, the Excel workbook of the purchase list, the views
+SCRIPTS = ("app.i18n.js", "app.core.js", "app.xlsx.js", "app.views.js")
 
 
 def _fonts_css() -> str:

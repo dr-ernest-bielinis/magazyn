@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import math
 import re
+import zipfile
 from importlib import resources
+from xml.etree import ElementTree
 
 import pytest
 
@@ -82,7 +84,7 @@ def test_no_leftover_wording_from_the_prototype():
     text = app_script() + _template("app.html")
     for word in ("TODO", "FIXME", "lorem", "Lorem", "console.log", "debugger"):
         assert word not in text
-    assert SCRIPTS == ("app.i18n.js", "app.core.js", "app.views.js")
+    assert SCRIPTS == ("app.i18n.js", "app.core.js", "app.xlsx.js", "app.views.js")
 
 
 # ----------------------------------------------------------------------------- in a real browser
@@ -620,4 +622,137 @@ def test_new_styles_do_not_leak_into_older_elements(browser, app):
     stray = page.evaluate("""() => [...document.querySelectorAll('.where')].filter(e => e.tagName !== 'DL' && !e.closest('#top')).length""")
     assert stray == 0
     assert errors == []
+    ctx.close()
+
+
+# ----------------------------------------------------------------------------- the purchase list in Excel
+XL = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+MARKS = {"pl": {"less": "▼ zamów mniej", "more": "▲ zamów więcej", "same": "= bez zmian", "new": "● nowy"},
+         "en": {"less": "▼ order less", "more": "▲ order more", "same": "= no change", "new": "● new"}}
+
+
+def _workbook(path):
+    """Read a workbook with the standard library only: sheets as {cell: (value, formula, style)}, and the fonts of the styles."""
+    with zipfile.ZipFile(path) as z:
+        assert z.testzip() is None and z.namelist()[0] == "[Content_Types].xml"
+        parts = {name: ElementTree.fromstring(z.read(name)) for name in z.namelist()}  # every part is well-formed XML
+    names = [sheet.get("name") for sheet in parts["xl/workbook.xml"].iter(XL + "sheet")]
+    assert len(names) == len(set(names)) and all(0 < len(n) <= 31 and not set(n) & set("[]:*?/\\") for n in names)
+    styles = parts["xl/styles.xml"]
+    fonts = [{"bold": f.find(XL + "b") is not None, "color": f.find(XL + "color").get("rgb")} for f in styles.find(XL + "fonts")]
+    xfs = [{"font": fonts[int(x.get("fontId"))], "format": int(x.get("numFmtId")), "fill": int(x.get("fillId"))} for x in styles.find(XL + "cellXfs")]
+    sheets = {}
+    for k, name in enumerate(names):
+        root, cells = parts[f"xl/worksheets/sheet{k + 1}.xml"], {}
+        for c in root.iter(XL + "c"):
+            text, value, formula = c.find(f"{XL}is/{XL}t"), c.find(XL + "v"), c.find(XL + "f")
+            got = text.text if text is not None else None if value is None else float(value.text)
+            cells[c.get("r")] = (got, None if formula is None else formula.text, xfs[int(c.get("s"))])
+        pane, filt = root.find(f"{XL}sheetViews/{XL}sheetView/{XL}pane"), root.find(XL + "autoFilter")
+        sheets[name] = {"cells": cells, "frozen": None if pane is None else pane.get("topLeftCell"), "filter": None if filt is None else filt.get("ref")}
+    return names, sheets
+
+
+def _download(page, click, folder):
+    with page.expect_download() as info:
+        click()
+    path = folder / info.value.suggested_filename
+    info.value.save_as(path)
+    return path
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_purchase_list_downloads_as_an_excel_workbook_that_matches_the_results(browser, app, lang, tmp_path):
+    R = app["results"]
+    P, months = R["products"], R["data"]["months"]
+    ids = [i for i in range(len(P["id"])) if P["status"][i] != 2]
+    ctx, page, errors = _open(browser, app, lang=lang, view="actions")
+    # the table on the page: one row per month, and the totals of the plan
+    rows = page.locator("#months tbody tr")
+    assert rows.count() == len(months) and [rows.nth(m).get_attribute("data-month") for m in range(len(months))] == [m["key"] for m in months]
+    for m in range(len(months)):
+        cells = [_number(t) for t in rows.nth(m).locator("td").all_inner_texts()[1:5]]
+        plan, last = sum(P["plan_months"][i][m] for i in ids), sum(P["last_months"][i][m] for i in ids)
+        cost = sum(P["plan_months"][i][m] * round(P["price"][i] * 100) * 75 for i in ids) / 10000  # margin 25%
+        assert cells[:3] == [plan, last, plan - last] and cells[3] == pytest.approx(cost, abs=0.51)
+    foot = [_number(t) for t in page.locator("#months tfoot td").all_inner_texts()[1:3]]
+    assert foot == [sum(P["plan"][i] for i in ids), sum(P["last_year"][i] for i in ids)] and foot[0] == R["totals"]["plan_units"]
+    assert page.evaluate("getComputedStyle(document.querySelector('#months td.before')).color") != page.evaluate("getComputedStyle(document.querySelector('#months td.id')).color")
+
+    # the workbook of the whole year
+    path = _download(page, lambda: page.locator("#months").locator("xpath=ancestor::section").locator(".cta .btn.primary").click(), tmp_path)
+    assert path.name == f"magazyn-{R['meta']['store']}-lista-zakupow.xlsx"
+    names, sheets = _workbook(path)
+    assert names[1:] == page.evaluate("MAGAZYN.MONTHS.map((_, m) => MAGAZYN.monthName(m))") and len(names) == len(months) + 1
+    last_row = 5 + len(ids)
+    grand = {"plan": 0, "last": 0, "cost": 0}
+    for m, name in enumerate(names[1:]):
+        sheet, cells = sheets[name], sheets[name]["cells"]
+        assert sheet["frozen"] == "A6" and sheet["filter"] == f"A5:H{last_row}"
+        total = {"plan": 0, "last": 0, "cost": 0}
+        for row, i in enumerate(ids, start=6):
+            plan, last = P["plan_months"][i][m], P["last_months"][i][m]
+            mark = "new" if P["status"][i] == 1 else ("less", "same", "more")[(P["plan"][i] > P["last_year"][i]) - (P["plan"][i] < P["last_year"][i]) + 1]
+            cost = plan * round(P["price"][i] * 100) * 7500  # millionths of a dollar at a margin of 25%
+            got = [cells[f"{col}{row}"][0] for col in "BCDEFGH"]
+            assert got[:6] == [P["id"][i], MARKS[lang][mark], plan, last, plan - last, P["price"][i]] and got[6] == pytest.approx(cost / 1e6, abs=1e-9)
+            total = {"plan": total["plan"] + plan, "last": total["last"] + last, "cost": total["cost"] + cost}
+        # the year earlier is grey and not bold, the quantity to order is bold, both as whole numbers with thousands separators
+        before, order = cells["E6"][2], cells["D6"][2]
+        assert before["font"] == {"bold": False, "color": "FF8891A3"} and order["font"]["bold"] and before["format"] == order["format"] == 3
+        assert order["font"]["color"] != before["font"]["color"]
+        # the total above the table follows the filter, and the value stored with the formula is the sum of the rows
+        for col, key in (("D", "plan"), ("E", "last"), ("H", "cost")):
+            value, formula, _ = cells[f"{col}3"]
+            assert formula == f"SUBTOTAL(109,{col}6:{col}{last_row})"
+            assert value == pytest.approx(total[key] / (1e6 if key == "cost" else 1), abs=1e-6)
+        assert cells["F3"][0] == total["plan"] - total["last"]
+        grand = {k: grand[k] + total[k] for k in grand}
+    # the summary: one row per month, formulas over the month's sheet, and the year
+    summary = sheets[names[0]]["cells"]
+    for m, name in enumerate(names[1:]):
+        quoted = "'" + name + "'"
+        assert summary[f"A{5 + m}"][0] == name and summary[f"C{5 + m}"][1] == f"SUM({quoted}!D6:D{last_row})"
+        assert summary[f"C{5 + m}"][0] == sheets[name]["cells"]["D3"][0] and summary[f"D{5 + m}"][0] == sheets[name]["cells"]["E3"][0]
+    end = 5 + len(months)
+    assert [summary[f"{col}{end}"][0] for col in "CDE"] == [grand["plan"], grand["last"], grand["plan"] - grand["last"]]
+    assert grand["plan"] == R["totals"]["plan_units"] and summary[f"F{end}"][0] == pytest.approx(grand["cost"] / 1e6, abs=1e-6)
+    assert summary[f"F{end}"][0] == pytest.approx(R["totals"]["plan_value"] * 0.75, abs=0.01)  # the plan at shelf prices x (1 - margin)
+
+    # one month alone, and the cost at another margin
+    page.evaluate("MAGAZYN.setMargin(0.4)")
+    page.wait_for_selector("#months tbody tr")
+    path = _download(page, lambda: page.locator(f'#months tbody tr[data-month="{months[1]["key"]}"] .btn').click(), tmp_path)
+    assert path.name == f"magazyn-{R['meta']['store']}-lista-zakupow-{months[1]['key']}.xlsx"
+    names, sheets = _workbook(path)
+    assert len(names) == 1
+    cells = sheets[names[0]]["cells"]
+    i = ids[0]
+    assert cells["D6"][0] == P["plan_months"][i][1] and cells["H6"][0] == pytest.approx(P["plan_months"][i][1] * P["price"][i] * 0.6, abs=1e-6)
+    assert not errors, errors
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_purchase_list_is_offered_among_the_downloads_and_explained(browser, app, tmp_path):
+    ctx, page, errors = _open(browser, app, lang="en", view="actions")
+    closed = "!document.querySelector('#drawer').classList.contains('on')"
+    section = page.locator("#months").locator("xpath=ancestor::section")
+    for button, words in ((".i", ("every month", "The marking")), (".q", ("whole units", "Saturday to Friday"))):
+        section.locator(f"header .help {button}").click()
+        page.wait_for_selector("#drawer.on")
+        text = page.locator("#drawer").inner_text()
+        assert all(word in text for word in words) and not any(bad in text for bad in BAD_WORDS)
+        page.keyboard.press("Escape")
+        page.wait_for_function(closed)
+    # the same workbook from the panel "Download the plan"
+    page.locator("#downloads").click()
+    page.wait_for_selector("#drawer.on")
+    item = page.locator("#drawer .pick", has_text="Purchase list month by month")
+    assert item.count() == 1 and item.locator(".btn").inner_text().strip() == "Excel"
+    path = _download(page, item.locator(".btn").click, tmp_path)
+    names, _ = _workbook(path)
+    assert path.suffix == ".xlsx" and names[0] == "Summary" and len(names) == len(app["results"]["data"]["months"]) + 1
+    assert not errors, errors
     ctx.close()

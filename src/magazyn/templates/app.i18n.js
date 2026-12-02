@@ -58,6 +58,7 @@ const NAMES = {
      "Class C is a small part of the revenue: use simple rules and review it least often."],
   ],
   months: {
+    nom: ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"],
     gen: ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"],
     short: [["sty", "Jan"], ["lut", "Feb"], ["mar", "Mar"], ["kwi", "Apr"], ["maj", "May"], ["cze", "Jun"], ["lip", "Jul"], ["sie", "Aug"], ["wrz", "Sep"], ["paź", "Oct"], ["lis", "Nov"], ["gru", "Dec"]],
     long: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],

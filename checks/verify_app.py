@@ -15,7 +15,9 @@ import json
 import math
 import re
 import sys
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 from playwright.sync_api import sync_playwright
@@ -24,6 +26,30 @@ VIEWS = ("plan", "actions", "future", "segments", "products", "method")
 POLISH = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
 BAD = ("undefined", "NaN", "null", "Infinity", "[object", "false")
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+XL = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+MARKS = {"pl": {"less": "▼ zamów mniej", "more": "▲ zamów więcej", "same": "= bez zmian", "new": "● nowy"},
+         "en": {"less": "▼ order less", "more": "▲ order more", "same": "= no change", "new": "● new"}}
+
+
+def workbook(path) -> tuple[list[str], dict]:
+    """An Excel workbook read with the standard library: for every sheet {cell: (value, formula, colour of the font)}."""
+    with zipfile.ZipFile(path) as z:
+        if z.testzip() is not None:
+            raise ValueError("damaged workbook")
+        parts = {name: ElementTree.fromstring(z.read(name)) for name in z.namelist()}
+    names = [sheet.get("name") for sheet in parts["xl/workbook.xml"].iter(XL + "sheet")]
+    styles = parts["xl/styles.xml"]
+    colours = [font.find(XL + "color").get("rgb") for font in styles.find(XL + "fonts")]
+    fonts = [colours[int(xf.get("fontId"))] for xf in styles.find(XL + "cellXfs")]
+    sheets = {}
+    for k, name in enumerate(names):
+        cells = {}
+        for cell in parts[f"xl/worksheets/sheet{k + 1}.xml"].iter(XL + "c"):
+            text, value, formula = cell.find(f"{XL}is/{XL}t"), cell.find(XL + "v"), cell.find(XL + "f")
+            got = text.text if text is not None else None if value is None else float(value.text)
+            cells[cell.get("r")] = (got, None if formula is None else formula.text, fonts[int(cell.get("s"))])
+        sheets[name] = cells
+    return names, sheets
 
 
 def launch(p):
@@ -173,6 +199,36 @@ def main(page_path: Path, results_path: Path) -> bool:
                 page.locator("#drBody ul.rows button").nth(4).click()
             cal_rows = csv(info.value, sep)
             c.eq(f"{lang}: calendar file plan units", sum(float(r[2].replace(",", ".")) for r in cal_rows[1:]), float(np.sum(R["scopes"]["store"]["plan"])), tol=1e-6)
+            with page.expect_download() as info:
+                page.locator("#drBody .pick button").click()
+            names, sheets = workbook(info.value.path())
+            listed = [i for i in range(len(P["id"])) if P["status"][i] != 2]
+            keep = 10000 - round(R["meta"]["config"]["margin"] * 10000)  # purchase cost in millionths of a dollar: units x cents x this
+            c.eq(f"{lang}: purchase list: a summary and a sheet for every month", len(names), len(d["months"]) + 1)
+            c.eq(f"{lang}: purchase list: names of the sheets", names[1:], page.evaluate("MAGAZYN.MONTHS.map((_, m) => MAGAZYN.monthName(m))"))
+            wrong, grey, annual = 0, 0, {"plan": 0, "last": 0, "cost": 0}
+            for m, name in enumerate(names[1:]):
+                cells, month = sheets[name], {"plan": 0, "last": 0, "cost": 0}
+                for row, i in enumerate(listed, start=6):
+                    plan, last = P["plan_months"][i][m], P["last_months"][i][m]
+                    mark = "new" if P["status"][i] == 1 else ("less", "same", "more")[int(np.sign(P["plan"][i] - P["last_year"][i])) + 1]
+                    cost = plan * round(P["price"][i] * 100) * keep
+                    want = [P["id"][i], MARKS[lang][mark], plan, last, plan - last, P["price"][i], cost / 1e6]
+                    got = [cells[f"{col}{row}"][0] for col in "BCDEFGH"]
+                    wrong += sum(1 for a, b in zip(got, want) if (abs(a - b) > 1e-9 if isinstance(b, float) and isinstance(a, float) else a != b))
+                    grey += cells[f"E{row}"][2] == "FF8891A3" and cells[f"D{row}"][2] != "FF8891A3"
+                    month = {"plan": month["plan"] + plan, "last": month["last"] + last, "cost": month["cost"] + cost}
+                totals = [cells["D3"][0], cells["E3"][0], cells["F3"][0], cells["H3"][0]]
+                c.eq(f"{lang}: purchase list {d['months'][m]['key']}: totals above the table", totals, [month["plan"], month["last"], month["plan"] - month["last"], month["cost"] / 1e6], tol=1e-6)
+                c.ok(f"{lang}: purchase list {d['months'][m]['key']}: the totals are formulas over the rows", cells["D3"][1] == f"SUBTOTAL(109,D6:D{5 + len(listed)})")
+                annual = {k: annual[k] + month[k] for k in annual}
+            c.eq(f"{lang}: purchase list: cells that differ from the results ({7 * len(listed) * len(d['months']):,} compared)", wrong, 0)
+            c.eq(f"{lang}: purchase list: rows with the year earlier in grey", grey, len(listed) * len(d["months"]))
+            end = 5 + len(d["months"])
+            summary = sheets[names[0]]
+            c.eq(f"{lang}: purchase list: the year on the summary sheet", [summary[f"{col}{end}"][0] for col in "CDE"], [annual["plan"], annual["last"], annual["plan"] - annual["last"]])
+            c.eq(f"{lang}: purchase list: all months add up to the plan", annual["plan"], tot["plan_units"])
+            c.eq(f"{lang}: purchase list: cost of the year is the plan at shelf prices x (1 - margin)", summary[f"F{end}"][0], tot["plan_value"] * (1 - R["meta"]["config"]["margin"]), tol=0.006)
             close(page)
 
             print(f"Language {lang}: every explanation")
@@ -195,6 +251,16 @@ def main(page_path: Path, results_path: Path) -> bool:
         ctx, page, errors = open_page("pl", "actions")
         c.eq("actions: stock amount", number(page.inner_text("#actLess")), whole(tot["less"]["saving"]))
         c.eq("actions: margin amount", number(page.inner_text("#actMore")), whole(tot["more"]["profit"]))
+        listed = [i for i in range(len(P["id"])) if P["status"][i] != 2]
+        for m, month in enumerate(d["months"]):
+            cells = page.locator(f"#months tbody tr[data-month='{month['key']}'] td").all_inner_texts()
+            plan, last = sum(P["plan_months"][i][m] for i in listed), sum(P["last_months"][i][m] for i in listed)
+            cost = sum(P["plan_months"][i][m] * round(P["price"][i] * 100) for i in listed) * (1 - R["meta"]["config"]["margin"]) / 100
+            c.eq(f"month {month['key']}: to order, a year earlier, change", [number(x) for x in cells[1:4]], [float(plan), float(last), float(plan - last)])
+            c.eq(f"month {month['key']}: purchase cost", number(cells[4]), whole(cost))
+        foot = page.locator("#months tfoot td").all_inner_texts()
+        c.eq("months: the total is the plan of the year", number(foot[1]), tot["plan_units"])
+        c.eq("months: the year earlier, all products of the plan", number(foot[2]), float(sum(P["last_year"][i] for i in listed)))
         for j, name in enumerate(d["dept_names"]):
             cells = page.locator(f"#depts tr[data-dept='{name}'] td").all_inner_texts()
             t = R["scopes"][name]["totals"]

@@ -451,6 +451,29 @@ const INFO = {
       para(L("Trójkąty pod wykresem pokazują tygodnie, w których nowy kalendarz zmienia plan o 1% lub więcej. Kropki to tygodnie ze świętem lub wydarzeniem.", "The triangles under the chart mark the weeks in which the new calendar moves the plan by 1% or more. The dots are weeks with a holiday or an event.")),
     ],
   }),
+  months: () => openDrawer({
+    kind: "i", title: L("Lista zakupów na każdy miesiąc", "A purchase list for every month"), sub: L("Jak z niej korzystać", "How to use it"),
+    body: () => {
+      const ids = planIds(), sum = summarize();
+      return [
+        para(L(`Plan roczny każdego produktu jest rozłożony na miesiące kalendarzowe. Na każdy miesiąc dostajesz listę ${nProducts(ids.length)}: ile zamówić, a obok na szaro, ile sprzedało się w tych samych tygodniach rok wcześniej.`,
+          `The yearly plan of every product is laid out over calendar months. For each month you get a list of ${nProducts(ids.length)}: how much to order and, next to it in grey, how much was sold in the same weeks a year earlier.`)),
+        dots([
+          L(`<b>Oznaczenie</b> mówi, co plan zmienia w skali roku: zamów mniej (${F.int(sum.less.ids.length)}), zamów więcej (${F.int(sum.more.ids.length)}), bez zmian (${F.int(sum.same.ids.length)}) albo nowy produkt (${F.int(sum.fresh.length)}).`,
+            `<b>The marking</b> says what the plan changes over the year: order less (${F.int(sum.less.ids.length)}), order more (${F.int(sum.more.ids.length)}), no change (${F.int(sum.same.ids.length)}) or a new product (${F.int(sum.fresh.length)}).`),
+          L("<b>Zmiana w miesiącu</b> może mieć inny znak niż zalecenie na rok: święta, dni SNAP i dzień zamknięcia sklepu wypadają w innych tygodniach niż rok wcześniej.",
+            "<b>The change in a month</b> can have another sign than the recommendation for the year: holidays, SNAP days and the day the store is closed fall in other weeks than a year earlier."),
+          L(`<b>Koszt zakupu</b> to sztuki × cena × (1 − marża), przy marży brutto ${F.pct(state.margin)} ustawionej w widoku Plan.`,
+            `<b>The purchase cost</b> is units × price × (1 − margin), at the gross margin of ${F.pct(state.margin)} set in the Plan view.`),
+          L(`<b>Pierwszy i ostatni miesiąc są niepełne</b>, bo rok planu trwa ${PERIOD.plan()}: ${monthPeriod(0)} i ${monthPeriod(MONTHS.length - 1)}.`,
+            `<b>The first and the last month are partial</b>, because the plan year runs ${PERIOD.plan()}: ${monthPeriod(0)} and ${monthPeriod(MONTHS.length - 1)}.`),
+          L("<b>W Excelu</b> każdy arkusz ma filtr w nagłówku i sumę widocznych wierszy, więc po odfiltrowaniu działu albo oznaczenia widzisz jego ilość i koszt. Arkusz Podsumowanie zbiera wszystkie miesiące.",
+            "<b>In Excel</b> every sheet has a filter in its header and a total of the visible rows, so after filtering a department or a marking you see its quantity and cost. The Summary sheet collects all months."),
+        ]),
+        h("div", { class: "cta", style: "padding-left:0" }, btn(L("Pobierz cały rok (Excel)", "Download the whole year (Excel)"), () => downloadPurchaseList(), "primary", "download")),
+      ];
+    },
+  }),
   segments: () => openDrawer({
     kind: "i", title: L("Po co są segmenty", "What the segments are for"), sub: L("Klasa wartości i wzorzec popytu", "Value class and demand pattern"),
     body: () => [
@@ -526,6 +549,36 @@ const METHOD = {
         "For products ordered less the additional sales are negative: this is the risk of running short, shown with the advice “Order less”. For products ordered more the stock avoided is negative: this is the cost of the larger order.")),
       ...refs("trapero", "silver"),
     ],
+  }),
+  months: () => openDrawer({
+    kind: "q", title: L("Miesiące z tygodni", "Months from weeks"), sub: L("Jak plan tygodniowy staje się listą na miesiąc", "How the weekly plan becomes a monthly list"),
+    body: () => {
+      const ids = planIds(), all = MONTHS.map((_, m) => monthTotals(m, ids));
+      const plan = all.reduce((a, t) => a + t.plan, 0), last = all.reduce((a, t) => a + t.last, 0), fresh = summarize().fresh.reduce((a, i) => a + P.last_year[i], 0);
+      return [
+        dots([
+          L("Model prognozuje tygodnie Walmartu, od soboty do piątku. Tydzień, który przechodzi przez granicę miesięcy, jest dzielony według liczby dni: tydzień 28 maja – 3 czerwca 2016 daje 4/7 majowi i 3/7 czerwcowi.",
+            "The model forecasts Walmart weeks, Saturday to Friday. A week that crosses the end of a month is divided by its days: the week of 28 May to 3 June 2016 gives 4/7 to May and 3/7 to June."),
+          L("Udział miesiąca w roku produktu wynika z jego opublikowanych prognoz tygodniowych (z dokładnością do 0,01 szt.).",
+            "A month's share of the product's year follows from its published weekly forecasts (to 0.01 of a unit)."),
+          L("Ilość w miesiącu to plan roczny × udział, w pełnych sztukach. Każdy miesiąc dostaje część całkowitą, a brakujące sztuki trafiają po jednej do miesięcy z największą resztą (przy remisie do wcześniejszego). Miesiące sumują się dokładnie do planu rocznego produktu.",
+            "The quantity of a month is the yearly plan × the share, in whole units. Every month gets the whole part, and the units still missing go, one each, to the months with the largest remainders (the earlier month on a tie). The months add up exactly to the product's yearly plan."),
+          L(`Rok wcześniej to sprzedaż z ${H} tygodni przed planem, tydzień po tygodniu, rozłożona na te same miesiące tą samą metodą. Suma miesięcy równa się sprzedaży produktu z zeszłego roku.`,
+            `A year earlier is the sales of the ${H} weeks before the plan, week by week, laid out over the same months by the same method. The months add up to the product's sales of last year.`),
+          L("Produkt bez prognozy tygodniowej (same zera) jest rozkładany według liczby dni w miesiącu.", "A product without a weekly forecast (all zeros) is spread by the number of days in each month."),
+          L("Koszt zakupu = sztuki × cena półkowa × (1 − marża brutto). Koszt całego roku równa się wartości planu w cenach półkowych × (1 − marża).", "Purchase cost = units × shelf price × (1 − gross margin). The cost of the whole year equals the value of the plan at shelf prices × (1 − margin)."),
+        ]),
+        formula(L("udział miesiąca = Σ (dni tygodnia w miesiącu × prognoza tygodnia) / (7 × Σ prognoz tygodni)<br>ilość w miesiącu = plan roczny × udział miesiąca, w pełnych sztukach",
+          "share of a month = Σ (days of the week in the month × weekly forecast) / (7 × Σ weekly forecasts)<br>quantity of a month = yearly plan × share of the month, in whole units")),
+        head3(L("Sprawdzenie sum", "Checking the totals")),
+        dots([
+          L(`Miesiące razem: ${F.units(plan)}, tyle co plan roczny sklepu.`, `All months together: ${F.units(plan)}, the same as the store's yearly plan.`),
+          L(`Rok wcześniej razem: ${F.units(last)}. W tym ${F.units(fresh)} nowych produktów, które były w sprzedaży krócej niż rok; porównanie roczne w aplikacji liczy tylko produkty z pełnym rokiem (${F.units(last - fresh)}).`,
+            `A year earlier together: ${F.units(last)}. This includes ${F.units(fresh)} of new products that were on sale for less than a year; the yearly comparison in the app counts only products with a full year (${F.units(last - fresh)}).`),
+        ]),
+        ...refs("retail"),
+      ];
+    },
   }),
   planrule: () => openDrawer({
     kind: "q", title: L("Ilość w planie: reguła", "The plan quantity: the rule"), sub: L("Od prognozy do zamówienia", "From the forecast to the order"),
@@ -744,7 +797,10 @@ function openDownloads() {
   openDrawer({
     kind: "", title: L("Pobierz plan", "Download the plan"), sub: `${R.meta.store} · ${PERIOD.plan()}`,
     body: () => [
-      para(L("Pliki CSV otworzysz w Excelu. Kwoty przeliczone przy marży brutto ", "The CSV files open in Excel. Amounts are computed at a gross margin of ") + F.pct(state.margin) + "."),
+      para(L("Pliki CSV otworzysz w Excelu; lista zakupów jest gotowym skoroszytem Excel. Kwoty przeliczone przy marży brutto ", "The CSV files open in Excel; the purchase list is a ready Excel workbook. Amounts are computed at a gross margin of ") + F.pct(state.margin) + "."),
+      h("div", { class: "pick" }, h("div", {}, h("b", { text: L("Lista zakupów miesiąc po miesiącu", "Purchase list month by month") }),
+        h("p", { text: L(`Skoroszyt Excel: arkusz na każdy z ${MONTHS.length} miesięcy, oznaczenia, rok wcześniej na szaro, koszt zakupu.`, `An Excel workbook: a sheet for each of the ${MONTHS.length} months, markings, the year earlier in grey, purchase cost.`) })),
+        btn("Excel", () => downloadPurchaseList(), "primary", "download")),
       h("ul", { class: "rows", style: "margin:0 -20px" },
         item(L("Plan na rok", "The yearly plan"), L(`${nProducts(sum.all.length)}: ilość na rok, zmiana, widełki, zalecenie, pieniądze.`, `${nProducts(sum.all.length)}: yearly quantity, change, range, recommendation, money.`), () => download(fileName("plan"), planHead(), planRows(sum.all))),
         item(L("Plan tydzień po tygodniu", "The plan week by week"), L(`Te same produkty, ${H} kolumn tygodni.`, `The same products, ${H} weekly columns.`), () => download(fileName("plan-tygodnie"), weekHead(), weekRows(sum.all))),
@@ -828,6 +884,29 @@ function viewPlan() {
 }
 
 /* ================================================================ view: actions */
+/* The purchase list by month: totals on the page, every product in the Excel workbook. */
+const capital = text => text[0].toUpperCase() + text.slice(1);
+function monthsCard() {
+  const ids = planIds(), rows = MONTHS.map((_, m) => ({ m, t: monthTotals(m, ids) }));
+  const sum = rows.reduce((a, r) => ({ plan: a.plan + r.t.plan, last: a.last + r.t.last, cost: a.cost + r.t.costExact }), { plan: 0, last: 0, cost: 0 });
+  const excel = (m, label) => btn(label, () => downloadPurchaseList(m), "quiet", "download");
+  return card(L("Lista zakupów miesiąc po miesiącu", "Purchase list month by month"),
+    L(`${capital(nProducts(ids.length))} z planu: ile zamówić w każdym miesiącu, a na szaro sprzedaż z tych samych tygodni rok wcześniej. W Excelu jest arkusz na każdy miesiąc.`,
+      `${capital(nProducts(ids.length))} of the plan: how much to order in each month and, in grey, the units sold in the same weeks a year earlier. The Excel workbook has a sheet for every month.`),
+    helpPair(INFO.months, METHOD.months),
+    h("div", { class: "body flush" }, h("div", { class: "scroll-x" }, h("table", { id: "months" },
+      h("thead", {}, h("tr", {}, h("th", { class: "l", text: L("Miesiąc", "Month") }), h("th", { class: "future two", text: L("Do zamówienia (szt.)", "To order (units)") }),
+        h("th", { class: "two", text: L("Rok wcześniej (szt.)", "A year earlier (units)") }), h("th", { class: "two hide-s", text: L("Zmiana (szt.)", "Change (units)") }),
+        h("th", { class: "two hide-s", text: L("Koszt zakupu (USD)", "Purchase cost (USD)") }), h("th", { text: L("Lista", "List") }))),
+      h("tbody", {}, ...rows.map(({ m, t }) => h("tr", { "data-month": MONTHS[m].key },
+        h("td", { class: "l id" }, capital(monthName(m)), h("span", { class: "dept", text: monthPeriod(m) })),
+        h("td", { class: "future", text: F.int(t.plan) }), h("td", { class: "before", text: F.int(t.last) }), h("td", { class: "hide-s", text: F.signed(t.change, F.int) }),
+        h("td", { class: "hide-s", text: F.int(t.cost) }), h("td", {}, excel(m, "Excel"))))),
+      h("tfoot", {}, h("tr", {}, h("td", { class: "l id", text: L("Razem", "Total") }), h("td", { class: "future", text: F.int(sum.plan) }), h("td", { class: "before", text: F.int(sum.last) }),
+        h("td", { class: "hide-s", text: F.signed(sum.plan - sum.last, F.int) }), h("td", { class: "hide-s", text: F.int(sum.cost / COST_UNIT) }), h("td", {})))))),
+    h("div", { class: "cta" }, btn(L("Pobierz cały rok (Excel)", "Download the whole year (Excel)"), () => downloadPurchaseList(), "primary", "download"),
+      h("span", { class: "hint", text: L(`${MONTHS.length} arkuszy miesięcy i podsumowanie`, `${MONTHS.length} monthly sheets and a summary`) })));
+}
 function viewActions() {
   const sum = summarize();
   const act = (dot, name, n, say, risk, table, ...cta) => h("section", { class: "card act" },
@@ -862,6 +941,7 @@ function viewActions() {
       act("dot-same", L("Poza planem", "Not planned"), sum.out.length,
         L(`Bez sprzedaży w ostatnich ${H} tygodniach albo w ofercie krócej niż ${R.model.min_history} tygodni. Decyzję o zamówieniu podejmij osobno.`, `No sale in the last ${H} weeks, or on offer for fewer than ${R.model.min_history} weeks. Decide on these orders separately.`),
         null, null, btn(L("Lista", "List"), () => openList("out"), "", "list"))),
+    monthsCard(),
     card(L("Działy", "Departments"), L("Kliknij dział, żeby zobaczyć jego produkty.", "Click a department to see its products."), helpPair(null, METHOD.accuracy),
       h("div", { class: "body flush" }, h("div", { class: "scroll-x" }, h("table", { id: "depts" },
         h("thead", {}, h("tr", {}, h("th", { class: "l", text: L("Dział", "Department") }), h("th", { class: "hide-s", text: L("Produkty w planie", "Products in the plan") }), h("th", { class: "two", text: L("Zamów mniej", "Order less") }), h("th", { class: "two", text: L("Zamów więcej", "Order more") }),
@@ -1201,4 +1281,5 @@ addEventListener("hashchange", route);
 
 /* For the browser tests: the page's own numbers and actions, so a test can compare them with the results file. */
 window.MAGAZYN = { R, state, tex, fitLine, productGaps, EQS, GLOSSARY, summarize, productRow, planHead, planRows, weekHead, weekRows, calendarHead, calendarRows, csvText, filteredRows, changedWeeks, weekChanges,
-  setLang, setMargin, go, openProduct, openList, METHOD, INFO, REFS, F };
+  setLang, setMargin, go, openProduct, openList, METHOD, INFO, REFS, F,
+  MONTHS, monthName, monthPeriod, monthTotals, planIds, costOf, COST_UNIT, purchaseWorkbook, purchaseFile, downloadPurchaseList };
