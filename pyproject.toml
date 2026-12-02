@@ -1,0 +1,40 @@
+[project]
+name = "magazyn"
+version = "0.4.0"
+description = "Order plan for the next 52 weeks on real Walmart sales (M5): demand model with seasonal, climate, event and calendar drivers, the plan year built from last year on the new calendar, product segments, the plan in money, one self-contained bilingual app"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ernest Bielinis" }]
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "scipy>=1.11",
+  "statsforecast>=2.0",
+  "mlforecast>=1.0",
+  "scikit-learn>=1.4",
+  "convertdate>=2.5.1",
+]
+
+[project.scripts]
+magazyn = "magazyn.cli:main"
+
+[dependency-groups]
+dev = [
+    "playwright>=1.65.3",
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/magazyn"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore:month_days is deprecated:DeprecationWarning"]  # raised inside convertdate
+markers = ["browser: opens the app in a real browser (needs playwright and Chrome; skipped when missing)"]
