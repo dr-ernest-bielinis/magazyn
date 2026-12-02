@@ -63,15 +63,15 @@ global tests, and a second implementation on the real data.
 | `tests/test_climate.py` | FAO-56 examples 8 and 9; day-length geometry (equinox, equator, hemispheres) |
 | `tests/test_yearmodel.py` | feature shapes and targets; eligibility; no look-ahead in features, training rows and test forecasts; reproducible fit |
 | `tests/test_yearshape.py` | the calendar regression recovers effects planted in a synthetic series on the real calendar; it reads nothing from the future; the calendar change is exactly 1 where the calendar repeats and moves the Christmas closure by one week in 2016; products add up to the plan line; a two-product case by hand |
-| `tests/test_orderplan.py` | plan rule and tolerance; realised and expected effects by hand; conservation of units; bands and quantiles of the demand spread; the 80% range holds 80% |
+| `tests/test_orderplan.py` | plan rule and tolerance; realised and expected effects by hand; conservation of units; bands and quantiles of the demand spread; the 80% range holds 80%; the months of the plan year and the days of every week in them; the division of a yearly quantity over months in whole units, by hand, with ties and without a weekly shape |
 | `tests/test_data.py`, `test_segments.py`, `test_metrics.py`, `test_inventory.py`, `test_optimize.py`, `test_bootstrap.py`, `test_forecast.py`, `test_study.py`, `test_stockouts.py` | segments and the modules of the technical analysis |
 
 ## Global tests (the whole chain)
 
 | File | What it pins down |
 |---|---|
-| `tests/test_planrun.py` | the plan pipeline end to end on the fixture: complete and finite results, statuses, totals from parts for the store, every department and every segment, the plan rule replayed from the published forecast, scopes add up, the band, the back-test windows, the shape applied the same way to tests, training and plan, no look-ahead in the shape; the bound on forecasts (a runaway forecast is brought down, nothing else is touched, nothing after the origin is read) and its report; the fit of the final model over the whole past, like with like, for the store and every department; training on every year of the past; the count of training rows against the rows the model was really fitted on; the model described as scikit-learn builds it; the calendar of the plan year, the money check; the cache reproduces the run, does not depend on the shape, the bound or the plan rule, and a cache of an earlier version is completed or, when it cannot be reproduced, recomputed |
-| `tests/test_planapp.py` | the page is self-contained and cannot be broken by its data; sources and citations match; every event and department has a name in both languages; in a browser: tiles equal the results in both languages, the margin slider rescales the money and travels across views, the header names the store and both periods on every view, the language switch translates every view and panel and is remembered, lists and downloads hold the right products with the right separators, every "?" and "i" has content, charts show the past with the model's line and the future week by week without a break, the back-test runs through its years on one axis, the method view names the model from the results and shows eight equations and every measure in both languages, the formula language builds fractions, sums and scripts and fails loudly on a broken formula, a product's history marks every period without a sale, the segment matrix and its lists, filters, sorting and exports, no layout or console errors |
+| `tests/test_planrun.py` | the plan pipeline end to end on the fixture: complete and finite results, statuses, totals from parts for the store, every department and every segment, the plan rule replayed from the published forecast, scopes add up, the band, the back-test windows, the shape applied the same way to tests, training and plan, no look-ahead in the shape; the bound on forecasts (a runaway forecast is brought down, nothing else is touched, nothing after the origin is read) and its report; the fit of the final model over the whole past, like with like, for the store and every department; training on every year of the past; the count of training rows against the rows the model was really fitted on; the model described as scikit-learn builds it; the calendar of the plan year, the money check; the cache reproduces the run, does not depend on the shape, the bound or the plan rule, and a cache of an earlier version is completed or, when it cannot be reproduced, recomputed; the plan by month rebuilt from the published weekly values with plain whole-number arithmetic, and `plan_months.csv` |
+| `tests/test_planapp.py` | the page is self-contained and cannot be broken by its data; sources and citations match; every event and department has a name in both languages; in a browser: tiles equal the results in both languages, the margin slider rescales the money and travels across views, the header names the store and both periods on every view, the language switch translates every view and panel and is remembered, lists and downloads hold the right products with the right separators, every "?" and "i" has content, charts show the past with the model's line and the future week by week without a break, the back-test runs through its years on one axis, the method view names the model from the results and shows eight equations and every measure in both languages, the formula language builds fractions, sums and scripts and fails loudly on a broken formula, a product's history marks every period without a sale, the segment matrix and its lists, filters, sorting and exports, no layout or console errors; the purchase list: the table of the months, and the Excel workbook downloaded in both languages and read back cell by cell (quantities, markings, the year earlier in grey, formulas and their stored values, the summary, another margin) |
 | `tests/test_pipeline.py`, `tests/test_cli.py` | the technical analysis and the command line end to end |
 
 The browser tests need the `playwright` package and Chrome or Chromium; they
@@ -92,12 +92,12 @@ files and the cached model forecasts it rebuilds, in its own code, the weekly
 sales and prices, the list of planned products, the calendar of all 329 weeks
 against the calendar file, the calendar regression of every department, the
 bound on weekly forecasts, the calendar change, the plan line and the weekly
-plan of every product, the plan rule, the segments, the spread of demand, the
+plan of every product, the plan rule, the plan by month, the segments, the spread of demand, the
 money for the store, every department and every segment, the accuracy of
 every test, the training accuracy on every year of the past, the band, the
 back-test, the fit of the final model over the whole past for the store and
 every department, the count of training rows and the money check, and
-compares each of 157 numbers and arrays with `plan.json`. It must end with
+compares each of 164 numbers and arrays with `plan.json`. It must end with
 `ALL CHECKS PASSED`.
 
 `checks/verify_app.py` opens the built page in Chrome in both languages and
@@ -106,8 +106,9 @@ lists and downloaded files, departments, segments, changed weeks, SNAP
 effects, product panels with their periods without a sale, the lines of every
 chart (one point per week, no break, the plan continuing where the past
 ends), the fit and its numbers for every scope, the model's description, the
-eight equations, the measures, the accuracy table, every "i" and "?", four
-widths and both themes: more than 700 checks. It must end with
+eight equations, the measures, the accuracy table, the table of the months
+and every cell of the Excel purchase list in both languages, every "i" and
+"?", four widths and both themes: more than 800 checks. It must end with
 `APP CHECKS PASSED`.
 
 `checks/sample_size.py` is a stress test, not a comparison: it refits the last
@@ -135,3 +136,5 @@ on its forecasts.
 | review of the app by its user | the model was drawn only on the last two years, so the past looked unused for learning; the back-test chart had a gap between its two years; a product's history showed holes | the final model's fitted values are drawn over the whole past and training is reported on every year of it; the tested years share one unbroken axis; a four-week period without a sale gets a mark on the axis and a sentence under the chart; tests count the points and the breaks of every line |
 | first screenshots of the model card | the name of the estimator ran into the next column | long values wrap; the card uses a four-column grid of its own |
 | screenshots for the README | two new class names (`where`, `lead`) were already in use: the header lost its two lines and one legend mark slid below its text | the new rules are scoped (`dl.where`, `leadin`); a browser test measures the header and every legend mark |
+| schema validation of the Excel workbook (the official SpreadsheetML schema) | every text cell carried an attribute the schema does not allow there | the attribute is written only where the text needs it. Checked once by hand on the real build: the workbook validates against the schema, opens in openpyxl, and LibreOffice recalculates every formula to the stored value; the repository's test reads the file back with the standard library |
+| the workbook's yearly cost against the plan value at shelf prices | the cost of each row was rounded to the cent, half up; over 39,624 rows this added 51 USD to the year | the cost is kept exact in whole millionths of a dollar; the year now equals the plan value x (1 - margin) to the cent |

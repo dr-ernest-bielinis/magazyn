@@ -1,6 +1,6 @@
 [project]
 name = "magazyn"
-version = "0.4.0"
+version = "0.5.0"
 description = "Order plan for the next 52 weeks on real Walmart sales (M5): demand model with seasonal, climate, event and calendar drivers, the plan year built from last year on the new calendar, product segments, the plan in money, one self-contained bilingual app"
 readme = "README.md"
 license = "MIT"

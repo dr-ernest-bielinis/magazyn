@@ -20,7 +20,10 @@ The result is one HTML file, the app, in Polish and English:
   future (plan, 21 May 2016 to 19 May 2017); the plan in money at the store's
   gross margin.
 - **Actions**: which products to order less of, which more, which to leave,
-  with the largest items, the full lists and CSV downloads.
+  with the largest items, the full lists and CSV downloads; and the purchase
+  list for every month of the plan year as an Excel workbook: every product,
+  its recommendation, and in grey the units sold in the same weeks a year
+  earlier.
 - **The future**: the plan year week by week next to the same weeks last year,
   and every week in which the new calendar (holidays, SNAP benefit days, the
   Christmas closure) moves sales.
@@ -206,6 +209,7 @@ uv run magazyn plan --open
 | `results/plan.json` | every number the app shows |
 | `results/plan_products.csv` | per product: segment, last year, forecast, plan, range, expected effect |
 | `results/plan_weeks.csv` | per product: the plan of each of the 52 weeks |
+| `results/plan_months.csv` | per product: the plan of each calendar month in whole units, and the units sold in the same weeks a year earlier |
 
 The first run takes about 25 minutes on two CPU cores (eight test models and
 the final model); the forecasts are cached, so later runs take seconds.
@@ -246,6 +250,7 @@ to serve the folder as it is.
 | Fit, training and test | Final model on all weeks; fitted values one week ahead; its yearly plans from 16 origins of the past. Test by rolling origin: 8 origins, 13 weeks apart, each planning 52 weeks it has not seen | Hyndman & Athanasopoulos (2021); Tashman (2000); Bergmeir & Benítez (2012) |
 | Accuracy | R² and weighted error of yearly quantities per product; MAPE of weekly store totals | Hyndman & Koehler (2006); Kolassa (2016) |
 | Plan | Yearly quantity = rounded forecast, kept at last year's quantity within 5% or one unit | |
+| Months | A plan week counts towards a calendar month with the share of its days in it; a product's yearly plan is divided over the months in whole units that add up to it (whole parts first, then the largest remainders); last year's weeks are laid out the same way | |
 | Segments | ABC by revenue (80% / 95%); demand pattern by ADI 1.32 and CV² 0.49 on weekly sales | Syntetos, Boylan & Croston (2005); Teunter et al. (2010) |
 | Spread of demand | Ratio actual / forecast of 21,982 tested product-years, by forecast size, 99 quantiles each | Trapero, Cardós & Kourentzes (2019) |
 | Money | Expected units sold and left over for the plan and for last year's order; margin on the difference in sales, purchase cost on the difference in stock | Silver, Pyke & Thomas (2017) |
@@ -268,13 +273,15 @@ the literature list of the method view.
   tested years, including where it did worse than expected.
 - **One source for every number.** The app adds up published values; a browser
   check compares its tiles, lists, tables, charts and downloads with
-  `plan.json` in both languages (more than 700 checks at four screen widths
-  and in both colour schemes).
-- **A second implementation.** `checks/verify_plan.py` rebuilds 157 numbers and
+  `plan.json` in both languages (more than 800 checks at four screen widths and
+  in both colour schemes). The Excel workbook of the purchase list is
+  downloaded and compared cell by cell.
+- **A second implementation.** `checks/verify_plan.py` rebuilds 164 numbers and
   arrays from the raw files in its own code, without importing the package:
   the weekly sales, the bound on forecasts, the calendar regression, the shape
-  of the year, the plan, the segments, the money, the accuracy on tests and on
-  the whole past, the fit and the count of training rows.
+  of the year, the plan, the plan by month, the segments, the money, the
+  accuracy on tests and on the whole past, the fit and the count of training
+  rows.
 - **The model is stress-tested, and what broke is written down.** See the
   stress test above.
 - **What a group of variables adds is measured, not assumed.** Scrambling the
@@ -333,17 +340,18 @@ src/magazyn/
   events.py, climate.py     calendar of history and plan year: events by rule, SNAP days, day length, radiation
   yearmodel.py              model rows without look-ahead, training set, fit, forecasts, fitted values
   yearshape.py              calendar effects, calendar change, last year on the new calendar averaged with the model
-  orderplan.py              plan rule, spread of demand, expected and realised effect, money
+  orderplan.py              plan rule, spread of demand, expected and realised effect, money, the plan by month
   segments.py               ABC classes and demand patterns
   planrun.py                the plan end to end: tests, final model, bound, shape, accuracy, segments, results/plan.json
   planapp.py, templates/app.html, app.i18n.js, app.core.js, app.views.js    the app
+  templates/app.xlsx.js     the purchase list as an Excel workbook, written in the browser without a library
   data.py                   M5 files -> weekly panel
   pipeline.py, forecast.py, inventory.py, optimize.py, study.py, stockouts.py, ...   the technical analysis
   cli.py                    magazyn plan | app | run | study | stockouts | report | check
 tests/                      local and global tests; tests/data/calendar.csv is the real M5 calendar
 checks/                     verify_plan.py, verify_app.py, sample_size.py, verify_headline.py
 docs/                       the app (GitHub Pages serves this folder)
-results/                    plan.json, plan_products.csv, plan_weeks.csv, sample_size.json
+results/                    plan.json, plan_products.csv, plan_weeks.csv, plan_months.csv, sample_size.json
 ```
 
 ## Licences

@@ -61,6 +61,12 @@ Read `TESTING.md` first; these are the points that are easiest to break.
 - Money is an expected value over the demand spread seen in the tests, never
   "forecast = truth". The other side of each number is shown with it, and the
   check on the tested years (`money_check`) is shown as it came out.
+- The plan by month is computed in Python (`orderplan.month_table`,
+  `allocate`): whole units per calendar month that add up to the yearly plan,
+  from the published weekly values, in whole-number arithmetic so that anyone
+  can reproduce it. The app and the Excel workbook (`app.xlsx.js`) only add up
+  `plan_months` and `last_months`; costs are kept in whole millionths of a
+  dollar, so rows and totals are exact.
 - After any change to the pipeline run `checks/verify_plan.py` and
   `checks/verify_app.py`; both must pass before a result is published.
 - Published results come from the real M5 files only. The fixture in
@@ -97,7 +103,7 @@ src/magazyn/
   climate.py     day length and extraterrestrial radiation (FAO-56), seasonal position
   yearmodel.py   FeatureBuilder (rows per product, origin, horizon), training_set, fit, predict
   yearshape.py   calendar_design, fit_calendar (ridge), calendar_change, shape_year
-  orderplan.py   plan_quantity, DemandSpread, expected_effect, realised_effect, money
+  orderplan.py   plan_quantity, DemandSpread, expected_effect, realised_effect, money, month_table, allocate
   segments.py    abc_classes, adi_cv2, demand_pattern
   planrun.py     PlanConfig, prepare, forecasts (cached), guard, shape, fit_block, accuracy, training_facts, model_spec,
                  segments, fold_money, assemble, run_plan
@@ -105,6 +111,8 @@ src/magazyn/
   templates/app.html       markup and styles
   templates/app.i18n.js    names in both languages
   templates/app.core.js    data, formats, money, calendar reasons, CSV, charts, drawer, tex() for equations
+  templates/app.xlsx.js    the purchase list by month as an Excel workbook: SpreadsheetML parts and the zip
+                           container written in the browser, no library
   templates/app.views.js   sources, the model in equations (EQS), the measures (GLOSSARY), "i" and "?" panels,
                            the six views, shell, routing, language
   data.py        M5 files -> weekly panel (only full Walmart weeks)
