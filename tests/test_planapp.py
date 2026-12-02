@@ -1,0 +1,623 @@
+"""The app: one self-contained file, consistent sources, two languages, and (in a real browser) the numbers of the results."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from importlib import resources
+
+import pytest
+
+from magazyn import planrun as pr, yearmodel as ym
+from magazyn.planapp import SCRIPTS, app_script, render_app
+
+FAST = pr.PlanConfig(n_folds=5, model=ym.ModelConfig(max_iter=30, max_leaf_nodes=15, min_samples_leaf=20, long_share=0.5))
+WIDTHS = (390, 768, 1280)
+VIEWS = ("plan", "actions", "future", "segments", "products", "method")
+POLISH_LETTERS = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
+BAD_WORDS = ("undefined", "NaN", "null", "Infinity", "[object", "false")
+
+
+@pytest.fixture(scope="module")
+def app(m5_zip, tmp_path_factory):
+    out = tmp_path_factory.mktemp("app")
+    results = json.loads(pr.run_plan(m5_zip, out / "results", FAST, log=lambda *_: None).read_text(encoding="utf-8"))
+    page = render_app(results, out / "docs" / "index.html")
+    return {"results": results, "page": page, "html": page.read_text(encoding="utf-8")}
+
+
+def _template(name: str) -> str:
+    return (resources.files("magazyn") / "templates" / name).read_text(encoding="utf-8")
+
+
+def test_page_is_self_contained(app):
+    html = app["html"]
+    for marker in ("__DATA__", "/*__FONTS__*/", "/*__APP__*/"):
+        assert marker not in html
+    assert html.count("@font-face") == 2 and "Instrument Sans" in html and html.count("<script") == 2
+    # nothing is loaded from the network: no external scripts, styles, fonts or images
+    assert not re.search(r"""<(?:script|link|img|iframe)[^>]+(?:src|href)=["']https?://""", html)
+    assert "url(http" not in html and "@import" not in html
+    embedded = re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1)
+    assert json.loads(embedded.replace("<\\/", "</")) == app["results"]
+
+
+def test_data_cannot_break_out_of_its_script_element(app, tmp_path):
+    hostile = json.loads(json.dumps(app["results"]))
+    hostile["meta"]["store"] = "</script><script>window.hacked = 1</script>"
+    html = render_app(hostile, tmp_path / "x.html").read_text(encoding="utf-8")
+    assert html.count("</script>") == 2 and "<\\/script>" in html
+
+
+def test_every_source_is_cited_and_every_citation_resolves():
+    js = app_script()
+    block = js.split("const REFS = {", 1)[1].split("\n};", 1)[0]
+    keys = set(re.findall(r"^\s*([a-z0-9]+): \[", block, re.M))
+    assert len(keys) >= 18
+    cited = set()
+    for call in re.findall(r"\.\.\.refs\(([^)]*)\)", js):
+        cited.update(re.findall(r'"([a-z0-9]+)"', call))
+    assert cited - keys == set(), f"citations without a source: {cited - keys}"
+    assert keys - cited == set(), f"sources never cited: {keys - cited}"
+    for line in filter(None, map(str.strip, block.splitlines())):  # a link is either a full https address or absent
+        assert re.search(r'", (null|"https://[^"]+")\],?$', line.strip()), line
+
+
+def test_every_event_and_department_has_a_name_in_both_languages():
+    from magazyn import events
+
+    js = _template("app.i18n.js")
+    block = js.split("event: {", 1)[1].split("\n  },", 1)[0]
+    pairs = dict((k, (pl, en)) for k, pl, en in re.findall(r'"([^"]+)": \["([^"]+)", "([^"]+)"\]', block))
+    assert set(pairs) == set(events.EVENT_TYPE)
+    assert all(not (POLISH_LETTERS & set(en)) for _, en in pairs.values())
+    for dept in ("FOODS_1", "FOODS_2", "FOODS_3", "HOBBIES_1", "HOBBIES_2", "HOUSEHOLD_1", "HOUSEHOLD_2"):
+        assert re.search(rf'{dept}: \["[^"]+", "[^"]+"\]', js)
+    for name in events.MAJOR:  # the Polish cases used in "the week before ..." exist for every major event
+        assert js.count(f'"{name}": "') == 2
+
+
+def test_no_leftover_wording_from_the_prototype():
+    text = app_script() + _template("app.html")
+    for word in ("TODO", "FIXME", "lorem", "Lorem", "console.log", "debugger"):
+        assert word not in text
+    assert SCRIPTS == ("app.i18n.js", "app.core.js", "app.views.js")
+
+
+# ----------------------------------------------------------------------------- in a real browser
+def _launch(p):
+    for kwargs in ({"channel": "chrome"}, {"executable_path": "/usr/bin/google-chrome", "args": ["--no-sandbox"]}, {}):
+        try:
+            return p.chromium.launch(**kwargs)
+        except Exception:  # noqa: BLE001 - try the next way of finding a browser
+            continue
+    return None
+
+
+@pytest.fixture(scope="module")
+def browser():
+    sync_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
+    with sync_api.sync_playwright() as p:
+        b = _launch(p)
+        if b is None:
+            pytest.skip("no Chrome or Chromium to run the app in")
+        yield b
+        b.close()
+
+
+def _open(browser, app, lang="pl", view="plan", width=1280, height=900, theme="light"):
+    ctx = browser.new_context(viewport={"width": width, "height": height}, accept_downloads=True)
+    page = ctx.new_page()
+    errors: list[str] = []
+    page.on("console", lambda m: errors.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
+    page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+    page.goto(f"{app['page'].resolve().as_uri()}?lang={lang}&theme={theme}#/{view}")
+    page.wait_for_selector("#view > *")
+    page.wait_for_timeout(120)  # charts are drawn in the next animation frame
+    return ctx, page, errors
+
+
+def _go(page, view):
+    page.evaluate(f"MAGAZYN.go('{view}')")
+    page.wait_for_function(f"MAGAZYN.state.view === '{view}' && document.querySelector('#view > *')")
+    page.wait_for_timeout(120)
+
+
+def _number(text: str) -> float:
+    """The first number in a text printed by the app in either language (1 234,5 or 1,234.5)."""
+    cleaned = text.replace("\u2212", "-").replace(" ", "").replace("\u00a0", "").replace("\u202f", "").replace("$", "")
+    match = re.search(r"-?\d[\d.,]*", cleaned).group(0).rstrip(".,")
+    if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", match):  # English thousands
+        match = match.replace(",", "")
+    return float(match.replace(",", "."))
+
+
+def _whole(value: float) -> float:
+    """A value as the page prints it: rounded half up to a whole number (JavaScript's Math.round)."""
+    return float(math.floor(value + 0.5))
+
+
+def _csv(download, sep: str) -> list[list[str]]:
+    text = open(download.path(), encoding="utf-8-sig", newline="").read()
+    return [line.split(sep) for line in text.strip().split("\r\n")]
+
+
+def _prose(page, selector: str) -> str:
+    """Text of an element without its lists of sources (author names keep their own letters in every language)."""
+    return page.evaluate("""sel => { const n = document.querySelector(sel).cloneNode(true);
+        n.querySelectorAll('ol.refs').forEach(e => e.remove()); return n.textContent; }""", selector)
+
+
+def _close_drawer(page):
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#drawer:not(.on)", state="attached")
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_tiles_show_the_numbers_of_the_results(browser, app, lang):
+    ctx, page, errors = _open(browser, app, lang=lang)
+    res = app["results"]
+    tot, year, store = res["totals"], res["model"]["products"]["year"], res["scopes"]["store"]["accuracy"]
+    # the page adds up the same published arrays the totals were built from: whole dollars must agree exactly
+    assert _number(page.inner_text("#lessValue")) == _whole(tot["less"]["saving"])
+    assert _number(page.inner_text("#moreValue")) == _whole(tot["more"]["profit"])
+    assert _number(page.inner_text("#planValue")) == tot["plan_units"]
+    exact = page.evaluate("() => { const s = MAGAZYN.summarize(); return [s.less.saving, s.more.profit, s.less.profit, s.more.saving, s.less.units, s.more.units]; }")
+    assert exact == pytest.approx([tot["less"]["saving"], tot["more"]["profit"], tot["less"]["profit"], tot["more"]["saving"],
+                                   tot["less"]["units"], tot["more"]["units"]], rel=1e-9)
+    counts = page.evaluate("() => { const s = MAGAZYN.summarize(); return [s.less.ids.length, s.more.ids.length, s.same.ids.length, s.fresh.length, s.out.length, s.all.length]; }")
+    assert counts == [tot["less"]["n"], tot["more"]["n"], tot["same"]["n"], tot["new"]["n"], res["data"]["n_not_planned"], res["data"]["n_plan"]]
+    # training (the final model on the whole past) on the tile next to the test value, for R2 and for the weekly error
+    assert _number(page.inner_text("#r2Train")) == pytest.approx(year["train_all"]["r2"] * 100, abs=0.51)
+    assert _number(page.inner_text("#r2Test")) == pytest.approx(year["test"]["r2"] * 100, abs=0.51)
+    assert _number(page.inner_text("#mapeTrain")) == pytest.approx(store["train_all"]["mape"] * 100, abs=0.051)
+    assert _number(page.inner_text("#mapeTest")) == pytest.approx(store["test"]["mape"] * 100, abs=0.051)
+    assert ("$" in page.inner_text("#lessValue")) == (lang == "en") and ("USD" in page.inner_text("#lessValue")) == (lang == "pl")
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_margin_slider_rescales_the_money(browser, app):
+    ctx, page, errors = _open(browser, app)
+    read = "() => { const s = MAGAZYN.summarize(); return [s.less.saving, s.more.profit, s.less.units, s.planUnits]; }"
+    saving25, profit25, units, plan = page.evaluate(read)
+    page.evaluate("() => { const m = document.getElementById('margin'); m.value = 50; m.dispatchEvent(new Event('input', { bubbles: true })); }")
+    saving50, profit50, units50, plan50 = page.evaluate(read)
+    # stock is valued at cost = price x (1 - margin); margin is price x margin; the plan in units does not move
+    assert saving50 == pytest.approx(saving25 * 0.50 / 0.75) and profit50 == pytest.approx(profit25 * 2)
+    assert (units50, plan50) == (units, plan)
+    assert page.inner_text("#marginVal").startswith("50")
+    assert _number(page.inner_text("#lessValue")) == _whole(saving50) and _number(page.inner_text("#moreValue")) == _whole(profit50)
+    assert str(int(_whole(saving50))) in page.inner_text("#lead").replace(" ", "").replace("\u00a0", "")
+    _go(page, "actions")  # the margin travels with the user to the other views
+    assert _number(page.inner_text("#actLess")) == _whole(saving50) and _number(page.inner_text("#actMore")) == _whole(profit50)
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_header_names_the_store_and_both_periods(browser, app, lang):
+    ctx, page, errors = _open(browser, app, lang=lang)
+    d = app["results"]["data"]
+
+    def shown(iso: str) -> str:
+        y, m, day = iso.split("-")
+        month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][int(m) - 1]
+        return f"{day}.{m}.{y}" if lang == "pl" else f"{int(day)} {month} {y}"
+
+    for view in VIEWS:  # the header with both periods stays on every view
+        _go(page, view)
+        data, plan = page.inner_text("#periodData").replace("\u00a0", " "), page.inner_text("#periodPlan").replace("\u00a0", " ")
+        assert shown(d["first_week"]) in data and shown(d["last_week_end"]) in data
+        assert shown(d["plan_start"]) in plan and shown(d["plan_end"]) in plan
+        assert ("Dane" if lang == "pl" else "Data") in data and ("Przyszłość" if lang == "pl" else "The future") in plan
+        head = page.inner_text("#view .eyebrow")
+        assert "Walmart" in head and app["results"]["meta"]["store"] in head
+    assert "Walmart" in page.inner_text("#storeCard") and "Walmart" in page.title()
+    _go(page, "plan")
+    ribbon = page.inner_text("#ribbon").replace("\u00a0", " ")
+    assert shown(d["first_week"]) in ribbon and shown(d["plan_end"]) in ribbon and str(d["n_weeks"]) in ribbon
+    assert shown(d["plan_start"]) in page.inner_text("#title").replace("\u00a0", " ")
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_language_switch_translates_every_view_and_panel(browser, app):
+    ctx, page, errors = _open(browser, app, lang="pl")
+    assert page.evaluate("document.documentElement.lang") == "pl"
+    polish = {}
+    for view in VIEWS:
+        _go(page, view)
+        polish[view] = page.inner_text("#app")
+        assert POLISH_LETTERS & set(polish[view]), view
+    page.click("button[data-lang=en]")
+    page.wait_for_function("document.documentElement.lang === 'en'")
+    for view in VIEWS:
+        _go(page, view)
+        text = _prose(page, "#app")
+        assert not (POLISH_LETTERS & set(text)), (view, sorted(POLISH_LETTERS & set(text)))
+        assert page.inner_text("#app") != polish[view]
+    # every explanation, for the client and for the method, in English
+    for group in ("INFO", "METHOD"):
+        for name in page.evaluate(f"Object.keys(MAGAZYN.{group})"):
+            page.evaluate(f"MAGAZYN.{group}.{name}()")
+            page.wait_for_selector("#drawer.on")
+            text = _prose(page, "#drawer")
+            assert len(text) > 150 and not (POLISH_LETTERS & set(text)), (group, name, sorted(POLISH_LETTERS & set(text)))
+            assert not [w for w in BAD_WORDS if w in text], (group, name)
+            _close_drawer(page)
+    for kind in ("less", "more", "same", "fresh", "out", "all"):
+        page.evaluate(f"MAGAZYN.openList('{kind}')")
+        page.wait_for_selector("#drawer.on")
+        assert not (POLISH_LETTERS & set(_prose(page, "#drawer"))), kind
+        _close_drawer(page)
+    assert page.evaluate("MAGAZYN.planHead().concat(MAGAZYN.weekHead().slice(0, 2), MAGAZYN.calendarHead()).join('|')").isascii()
+    # the choice is remembered and the switch works both ways
+    page.reload()
+    page.wait_for_selector("#view > *")
+    page.goto(app["page"].resolve().as_uri())
+    page.wait_for_selector("#view > *")
+    assert page.evaluate("document.documentElement.lang") == "en"
+    page.click("button[data-lang=pl]")
+    page.wait_for_function("document.documentElement.lang === 'pl'")
+    assert POLISH_LETTERS & set(page.inner_text("#app"))
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang,sep", [("pl", ";"), ("en", ",")])
+def test_lists_show_the_products_and_download_them(browser, app, lang, sep):
+    ctx, page, errors = _open(browser, app, lang=lang)
+    res, P = app["results"], app["results"]["products"]
+    tot = res["totals"]
+    page.click("#tiles .kpi:nth-child(1) button.i")
+    page.wait_for_selector("#drawer.on")
+    assert str(tot["less"]["n"]) in page.inner_text("#drTitle")
+    assert page.locator("#drBody tbody tr").count() == min(tot["less"]["n"], 50)
+    with page.expect_download() as info:
+        page.locator("#drBody .tools-row button", has_text="CSV").click()
+    rows = _csv(info.value, sep)
+    assert rows[0][0] == ("produkt" if lang == "pl" else "product") and len(rows) == 1 + tot["less"]["n"]
+    expected = {P["id"][i] for i in range(len(P["id"])) if P["status"][i] == 0 and P["plan"][i] < P["last_year"][i]}
+    assert {r[0] for r in rows[1:]} == expected
+    assert all(r[4] == ("zamów mniej" if lang == "pl" else "order less") for r in rows[1:])
+    # a row of the list opens the product on top of the list; "back" returns to it
+    first = page.locator("#drBody tbody tr").first
+    pid = first.get_attribute("data-id")
+    first.click()
+    page.wait_for_function(f"document.getElementById('drTitle').textContent === '{pid}'")
+    page.wait_for_selector("#drBody .plot svg rect.bar-plan", state="attached")  # the chart is drawn in the next frame
+    assert page.locator("#drBody .plot svg rect.bar-past").count() > 20 and page.locator("#drBody .plot svg rect.bar-plan").count() == 13
+    page.click("#drBody button.back")
+    page.wait_for_function(f"document.getElementById('drTitle').textContent !== '{pid}'")
+    _close_drawer(page)
+    # the whole plan and the weekly plan from the download panel
+    page.click("#downloads")
+    page.wait_for_selector("#drawer.on")
+    buttons = page.locator("#drBody ul.rows button")
+    assert buttons.count() == 5
+    with page.expect_download() as info:
+        buttons.nth(0).click()
+    plan = _csv(info.value, sep)
+    assert len(plan) == 1 + res["data"]["n_plan"] and len(plan[0]) == 14
+    column = [float(r[8].replace(",", ".")) for r in plan[1:]]
+    assert sum(column) == tot["plan_units"]
+    with page.expect_download() as info:
+        buttons.nth(1).click()
+    weekly = _csv(info.value, sep)
+    assert len(weekly) == 1 + res["data"]["n_plan"] and len(weekly[0]) == 2 + 52 and weekly[0][2] == res["data"]["plan_start"]
+    with page.expect_download() as info:
+        buttons.nth(4).click()
+    assert len(_csv(info.value, sep)) == 1 + 52
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_every_question_mark_and_info_circle_opens_with_content(browser, app):
+    ctx, page, errors = _open(browser, app)
+    opened = 0
+    for view in VIEWS:
+        _go(page, view)
+        for kind in ("q", "i"):
+            for j in range(page.locator(f"#view button.{kind}:visible").count()):
+                button = page.locator(f"#view button.{kind}:visible").nth(j)
+                button.scroll_into_view_if_needed()
+                button.click()
+                page.wait_for_selector("#drawer.on")
+                body = page.inner_text("#drawer")
+                assert len(body) > 150, f"{view} {kind} #{j} is nearly empty"
+                assert not [w for w in BAD_WORDS if w in body], f"{view} {kind} #{j}: {body[:200]}"
+                assert page.inner_text("#drKind") == ("?" if kind == "q" else "i")
+                _close_drawer(page)
+                opened += 1
+    assert opened >= 30
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_no_broken_text_and_no_sideways_scrolling(browser, app, theme):
+    for width in WIDTHS:
+        ctx, page, errors = _open(browser, app, width=width, theme=theme, lang="en" if width == 768 else "pl")
+        assert page.evaluate("document.documentElement.dataset.theme") == theme
+        for view in VIEWS:
+            _go(page, view)
+            text = page.inner_text("#app")
+            assert not [w for w in BAD_WORDS if w in text], (width, view)
+            scroll_width, inner = page.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+            assert scroll_width <= inner, f"{view} is wider than the screen at {width}px"
+            assert page.locator("#view h1").count() == 1
+        nav = "#dock" if width < 1020 else "#nav"
+        assert page.locator(f"{nav} a:visible").count() == len(VIEWS)
+        page.locator(f"{nav} a[data-view=segments]").click()
+        page.wait_for_function("MAGAZYN.state.view === 'segments'")
+        assert page.locator(f"{nav} a[aria-current=page]").get_attribute("data-view") == "segments"
+        page.click("#theme")
+        assert page.evaluate("document.documentElement.dataset.theme") == ("dark" if theme == "light" else "light")
+        assert errors == [], (width, errors)
+        ctx.close()
+
+
+@pytest.mark.browser
+def test_charts_show_the_past_and_the_future(browser, app):
+    ctx, page, errors = _open(browser, app)
+    res = app["results"]
+    T = res["data"]["n_weeks"]
+    for scope in page.eval_on_selector_all("#scope option", "els => els.map(e => e.value)"):
+        page.select_option("#scope", scope)
+        assert page.locator("#plot path.l-past").count() == 1 and page.locator("#plot path.l-plan").count() == 1
+        assert page.locator("#plot rect.zone").count() == 1 and page.locator("#plot path.band").count() == 1
+        # one point per week: the whole past, then the 52 weeks of the plan, which start from the last week of the data
+        past, plan_line, fit_line = (page.get_attribute(f"#plot path.{c}", "d") for c in ("l-past", "l-plan", "l-fit"))
+        assert past.count("L") == T - 1 and plan_line.count("L") == 52
+        # the model's line covers every week of the past it can forecast: from its first origin to the end of the data
+        fit = res["scopes"][scope]["fit"]
+        assert fit_line.count("L") == fit["weeks"] - 1 == T - fit["start"] - 1
+        # no line is broken anywhere, and the plan continues exactly where the past ends
+        assert past.count("M") == plan_line.count("M") == fit_line.count("M") == 1
+        assert plan_line[1:].split("L")[0] == past.split("L")[-1]
+        drawn = page.evaluate(f"MAGAZYN.fitLine('{scope}')")
+        want = [m + h - a for m, h, a in zip(fit["model"], res["scopes"][scope]["history"][fit["start"]:], fit["actual"])]
+        assert drawn == pytest.approx(want, abs=1e-6)
+        note = page.inner_text("#fitNote")
+        assert _number(note.split("R²")[1]) == pytest.approx(fit["r2"] * 100, abs=0.051)
+    labels = " ".join(page.locator("#plot text").all_text_contents())
+    assert "Przeszłość" in labels and "Przyszłość" in labels
+    page.locator("#plot").scroll_into_view_if_needed()
+    box = page.locator("#plot rect.hit").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] / 2)
+    assert "Sprzedaż" in page.inner_text("#tip") and "Model" in page.inner_text("#tip") and "Plan" not in page.inner_text("#tip")
+    page.mouse.move(box["x"] + 3, box["y"] + box["height"] / 2)  # the first weeks: history only, the model has no forecast yet
+    assert "Sprzedaż" in page.inner_text("#tip") and "Model" not in page.inner_text("#tip")
+    page.mouse.move(box["x"] + box["width"] - 4, box["y"] + box["height"] / 2)
+    assert "Plan" in page.inner_text("#tip") and "rok temu" in page.inner_text("#tip")
+    # the plan year week by week, with and without its parts
+    _go(page, "future")
+    assert page.locator("#yearPlot path.l-plan").count() == 1 and page.locator("#yearPlot path.l-ghost").count() == 1
+    assert page.locator("#yearPlot path.l-a").count() == 0
+    page.click("#parts")
+    assert page.locator("#yearPlot path.l-a").count() == 1 and page.locator("#yearPlot path.l-b").count() == 1
+    # the chart keeps the scope chosen before (the last department); the table below is always the whole store
+    assert page.locator("#yearPlot path.up, #yearPlot path.down").count() == page.evaluate("MAGAZYN.changedWeeks(MAGAZYN.state.scope).length")
+    changed = page.evaluate("MAGAZYN.changedWeeks('store').length")
+    assert page.locator("#weeks tbody tr").count() == min(8, changed)
+    if changed > 8:
+        page.locator("#view .more-row button").first.click()
+        page.wait_for_function(f"document.querySelectorAll('#weeks tbody tr').length === {changed}")
+    assert page.locator("#moves tbody tr").count() == sum(1 for m in res["calendar"]["moves"] if m["shift"])
+    # the back-test: the tested years follow one another on one axis, without a break between them
+    _go(page, "method")
+    windows = len(res["scopes"]["store"]["backtest"])
+    assert windows == 2 and page.locator("#backPlot path.l-past").count() == 1 and page.locator("#backPlot path.l-plan").count() == 1
+    for cls in ("l-past", "l-plan"):
+        d = page.get_attribute(f"#backPlot path.{cls}", "d")
+        assert d.count("M") == 1 and d.count("L") == windows * 52 - 1
+    assert page.locator("#backPlot line.zone-edge").count() == windows - 1  # the day a new forecast starts
+    # the whole past with the model's line, for every scope
+    for scope in page.eval_on_selector_all("#scope option", "els => els.map(e => e.value)"):
+        page.select_option("#scope", scope)
+        fit = res["scopes"][scope]["fit"]
+        past, fit_line = (page.get_attribute(f"#fitPlot path.{c}", "d") for c in ("l-past", "l-fit"))
+        assert past.count("M") == fit_line.count("M") == 1 and past.count("L") == T - 1 and fit_line.count("L") == fit["weeks"] - 1
+        assert page.locator("#fitPlot path.l-plan").count() == 0 and page.locator("#fitPlot rect.lead-in").count() == 1
+        shown = page.locator("#fitFacts b").all_inner_texts()
+        assert _number(shown[0]) == pytest.approx(fit["r2"] * 100, abs=0.051) and _number(shown[1]) == pytest.approx(fit["mape"] * 100, abs=0.051)
+        assert page.input_value("#scopeTest") == scope  # the two charts of the view always show the same scope
+    page.select_option("#scopeTest", "store")
+    assert page.input_value("#scope") == "store" and _number(page.locator("#fitFacts b").first.inner_text()) == pytest.approx(res["scopes"]["store"]["fit"]["r2"] * 100, abs=0.051)
+    assert page.locator("#accTable tbody tr").count() == 6 and page.locator("#bibliography li").count() >= 20
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_segments_matrix_and_its_lists(browser, app):
+    ctx, page, errors = _open(browser, app, view="segments")
+    cells = app["results"]["segments"]["cells"]
+    assert page.locator("#matrix button.cell").count() == len(cells)
+    assert page.locator("#matrix button.cell[aria-pressed=true]").count() == 1
+    shown = sum(_number(t) for t in page.locator("#matrix button.cell b").all_inner_texts())
+    assert shown == app["results"]["data"]["n_plan"]
+    for c in cells[:4]:
+        page.click(f"#matrix button.cell[data-cell='{c['abc']}-{c['pattern']}']")
+        page.wait_for_selector(f"#matrix button.cell[data-cell='{c['abc']}-{c['pattern']}'][aria-pressed=true]")
+        title = page.inner_text("#cell h2")
+        assert _number(title.split(":")[1]) == c["n"]
+        page.locator("#cell .more-row button").first.click()
+        page.wait_for_selector("#drawer.on")
+        assert _number(page.inner_text("#drTitle").split(":")[1]) == c["n"]
+        _close_drawer(page)
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_products_table_filters_sorting_and_export(browser, app):
+    ctx, page, errors = _open(browser, app, view="products")
+    res, P = app["results"], app["results"]["products"]
+    assert page.evaluate("MAGAZYN.filteredRows().length") == len(P["id"])
+    stem = P["id"][0][:7]
+    page.fill("#search", stem.lower())
+    assert page.evaluate("MAGAZYN.filteredRows().length") == sum(1 for pid in P["id"] if stem in pid)
+    page.fill("#search", "")
+    page.select_option("#fDir", "more")
+    assert page.evaluate("MAGAZYN.filteredRows().length") == res["totals"]["more"]["n"]
+    page.locator("#table thead button[data-sort=plan]").click()
+    plans = [_number(t) for t in page.locator("#table tbody tr td:nth-child(5)").all_inner_texts()]
+    assert len(plans) == min(25, res["totals"]["more"]["n"]) and plans == sorted(plans, reverse=True)
+    page.locator("#table thead button[data-sort=plan]").click()
+    plans = [_number(t) for t in page.locator("#table tbody tr td:nth-child(5)").all_inner_texts()]
+    assert plans == sorted(plans)
+    with page.expect_download() as info:
+        page.locator("#moreRow button", has_text="CSV").click()
+    rows = _csv(info.value, ";")
+    assert len(rows) == 1 + res["totals"]["more"]["n"]
+    assert sum(float(r[9].replace(",", ".")) for r in rows[1:]) == res["totals"]["more"]["units"]
+    # a filter that leaves nothing says so instead of showing an empty table
+    page.fill("#search", "no-such-product")
+    assert "Żaden produkt" in page.inner_text("#table")
+    page.fill("#search", "")
+    page.select_option("#fDir", "all")
+    for row in (0, 3, 7):  # the product behind a row opens with its own chart and advice
+        page.locator("#table tbody tr").nth(row).click()
+        page.wait_for_selector("#drBody .plot svg", state="attached")
+        assert page.locator("#drBody .plot svg").count() == 1 and page.locator("#drBody .advice").count() == 1
+        body = page.inner_text("#drawer")
+        assert not [w for w in BAD_WORDS if w in body], body[-200:]
+        _close_drawer(page)
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_method_view_names_the_model_and_shows_its_equations(browser, app, lang):
+    ctx, page, errors = _open(browser, app, lang=lang, view="method")
+    res = app["results"]
+    spec, training, year = res["model"]["spec"], res["model"]["training"], res["model"]["products"]["year"]
+    plain = lambda text: text.replace("\u00a0", "").replace(",", "").replace(" ", "")  # noqa: E731 - numbers without separators
+    # which model: read from the results, not typed into the page
+    facts = page.inner_text("#modelFacts")
+    assert f"scikit-learn {spec['version']}" in facts and spec["estimator"] in facts
+    assert ("Poisson" in facts) and str(spec["trees"]) in facts and str(res["model"]["features"]) in facts
+    # what it learned from: every week, and the count of training rows
+    told = plain(page.inner_text("#trainingText"))
+    for key in ("rows", "rows_near", "rows_far", "rows_far_possible"):
+        assert str(training[key]) in told, key
+    assert str(training["weeks"]) in page.inner_text("#view .lead")
+    # the eight steps, each with a title, a sentence, an equation and the meaning of its symbols
+    steps = page.locator("#equations .eq-step")
+    assert steps.count() == 8 == page.evaluate("Object.keys(MAGAZYN.EQS).length")
+    for j in range(8):
+        step = steps.nth(j)
+        assert step.locator("h4 .n").inner_text() == str(j + 1) and len(step.locator(".say").inner_text()) > 60
+        assert step.locator(".eq > div").count() >= 1 and step.locator(".where dt").count() == step.locator(".where dd").count() >= 1
+        formula = step.locator(".eq").inner_text()
+        assert len(formula) > 5 and not re.search(r"[\\{}_^]", formula), formula  # nothing of the formula language is left on the page
+    equations = page.inner_text("#equations")
+    assert "∑" in equations and "exp" in equations and "ln" in equations
+    assert str(spec["trees"]) in equations and str(training["rows"]) in plain(equations)
+    assert page.locator("#equations .mf").count() >= 6 and page.locator("#equations .mb").count() >= 6  # fractions and sums are built, not typed
+    # the measures: every term has a name and an explanation, and the values of the results
+    terms = page.locator("#glossary .term")
+    assert terms.count() == page.evaluate("Object.keys(MAGAZYN.GLOSSARY).length") >= 8
+    for j in range(terms.count()):
+        assert len(terms.nth(j).locator("h4").inner_text()) > 4 and len(terms.nth(j).locator(".text").inner_text()) > 80
+    r2 = page.locator("#glossary .term[data-term=r2] .here").inner_text()
+    shown = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d)%", r2)]
+    assert shown == pytest.approx([year["train_all"]["r2"] * 100, year["test"]["r2"] * 100, res["scopes"]["store"]["fit"]["r2"] * 100], abs=0.051)
+    # the links at the top lead to the sections of the page
+    for target in page.eval_on_selector_all("#jumps button", "els => els.map(e => e.dataset.jump)"):
+        assert page.locator(f"#{target}").count() == 1, target
+    if lang == "en":
+        assert not (POLISH_LETTERS & set(_prose(page, "#view")))
+    text = page.inner_text("#view")
+    assert not [w for w in BAD_WORDS if w in text]
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_formula_language_builds_fractions_sums_and_scripts(browser, app):
+    ctx, page, errors = _open(browser, app, view="method")
+    html = lambda src: page.evaluate("src => MAGAZYN.tex(src).innerHTML", src)  # noqa: E731
+    text = lambda src: page.evaluate("src => MAGAZYN.tex(src).textContent", src)  # noqa: E731
+    assert html("x_i") == "<i>x</i><sub><i>i</i></sub>" and html("x^2") == '<i>x</i><sup><span class="mn">2</span></sup>'
+    assert html("\\frac{a}{b}") == '<span class="mf"><span><i>a</i></span><span><i>b</i></span></span>'
+    assert 'class="mb"' in html("\\sum_{t=1}^{52} y_t") and text("\\sum_{t=1}^{52} y_t") == "52∑t=1yt"
+    assert 'class="big1"' in html("\\sum y") and 'class="mb"' not in html("\\sum y")  # a sum without limits stays in the line
+    assert text("\\hat{y} \\tilde{y} \\hat{Y}") == "ŷỹŶ" and 'class="bar"' in html("\\bar{L}")
+    assert text("\\alpha \\beta \\kappa \\lambda \\nu \\tau") == "αβκλντ"
+    assert text("a - b") == "a−b" and 'class="mo"' in html("a - b") and 'class="mu"' in html("-b")  # a true minus; unary without the gaps
+    assert text("0,05 B") == "0,05B" and html("1,5").count("mn") == 1  # a decimal comma stays inside its number
+    assert text("\\text{gdy} x") == "gdyx" and 'class="mt"' in html("\\text{gdy}")
+    assert text("\\exp F(x)") == "expF(x)" and 'class="mfn"' in html("\\ln y")
+    for broken in ("\\unknown", "x_{i", "\\hat{q}", "a } b", "\\text x"):  # a broken formula fails loudly instead of reaching the reader
+        with pytest.raises(Exception, match="formula"):
+            page.evaluate("src => MAGAZYN.tex(src)", broken)
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_product_history_marks_periods_without_a_sale(browser, app):
+    ctx, page, errors = _open(browser, app, view="products")
+    P, res = app["results"]["products"], app["results"]
+    T = res["data"]["n_weeks"]
+
+    def empty_after_first(i: int) -> int:
+        hist = P["history"][i]
+        first = next((k for k, v in enumerate(hist) if v > 0), None)
+        return 0 if first is None else sum(1 for v in hist[first:] if v == 0)
+
+    planned = [i for i, s in enumerate(P["status"]) if s == 0]
+    with_gap = next(i for i in planned if empty_after_first(i) > 0)
+    without = next(i for i in planned if empty_after_first(i) == 0 and P["first_week"][i] > 0)
+    from_start = next(i for i in planned if P["first_week"][i] == 0)
+    for i in (with_gap, without, from_start):
+        page.evaluate(f"MAGAZYN.openProduct({i})")
+        page.wait_for_selector("#drBody .plot svg", state="attached")
+        gaps = empty_after_first(i)
+        hist = P["history"][i]
+        assert page.locator("#drBody .plot rect.bar-none").count() == gaps  # a mark on the axis for every period without a sale
+        sold = sum(1 for v in hist if v > 0)
+        assert page.locator("#drBody .plot rect.bar-past").count() == len(hist) - gaps and sold + gaps <= len(hist)
+        note = page.inner_text("#gaps")
+        assert (str(gaps) in note) if gaps else ("bez przerw" in note)
+        assert ("od początku danych" in note) == (P["first_week"][i] == 0)
+        assert page.evaluate(f"MAGAZYN.productGaps({i}).empty") == gaps and P["first_week"][i] < T
+        assert (page.locator("#drBody .legend i.none").count() == 1) == (gaps > 0)
+        _close_drawer(page)
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+def test_new_styles_do_not_leak_into_older_elements(browser, app):
+    """Two class names were once reused by accident: the header lost its two lines and a legend mark slid down."""
+    ctx, page, errors = _open(browser, app, view="method", width=1440)
+    # the header: the name of the view above the name of the store
+    title, store = page.locator("#top .where b").bounding_box(), page.locator("#top .where span").bounding_box()
+    assert store["y"] >= title["y"] + title["height"] - 1 and abs(store["x"] - title["x"]) < 1
+    assert page.evaluate("getComputedStyle(document.querySelector('#top .where')).display") == "block"
+    # every mark of every legend sits on the middle of its line
+    for view in ("method", "plan", "future"):
+        _go(page, view)
+        offsets = page.evaluate("""() => [...document.querySelectorAll('#view .legend span')].map(s => {
+            const a = s.getBoundingClientRect(), b = s.querySelector('i').getBoundingClientRect();
+            return Math.abs((a.top + a.height / 2) - (b.top + b.height / 2)); })""")
+        assert offsets and max(offsets) <= 1.5, (view, offsets)
+    # class names of the formula language and of the measures are not used anywhere outside them
+    _go(page, "method")
+    stray = page.evaluate("""() => [...document.querySelectorAll('.where')].filter(e => e.tagName !== 'DL' && !e.closest('#top')).length""")
+    assert stray == 0
+    assert errors == []
+    ctx.close()
