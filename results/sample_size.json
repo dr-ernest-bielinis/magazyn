@@ -1,0 +1,100 @@
+{
+ "origin": 225,
+ "plan_start": "2015-05-23",
+ "products": 3008,
+ "long_share_of_the_pipeline": 0.25,
+ "forecast_cap": 3.0,
+ "runs": [
+  {
+   "long_share": 0.125,
+   "multiple": 0.5,
+   "rows": 1080670,
+   "seconds": 122,
+   "as_returned": {
+    "r2_year": 0.8961197295345952,
+    "wape_year": 0.2619492012398072,
+    "mape_week_store": 0.04010221439117594,
+    "year_error_store": 0.03053856496781071,
+    "largest_overforecast": {
+     "product": "FOODS_3_444",
+     "forecast": 5338.86,
+     "sold": 442.0
+    }
+   },
+   "bounded": {
+    "r2_year": 0.8961725154349179,
+    "wape_year": 0.2617322722998622,
+    "mape_week_store": 0.04037196336628087,
+    "year_error_store": 0.030815615943247887,
+    "largest_overforecast": {
+     "product": "FOODS_3_444",
+     "forecast": 5338.8,
+     "sold": 442.0
+    }
+   },
+   "weeks_bounded": 12,
+   "products_bounded": 1
+  },
+  {
+   "long_share": 0.25,
+   "multiple": 1.0,
+   "rows": 1695817,
+   "seconds": 185,
+   "as_returned": {
+    "r2_year": 0.8876970413017892,
+    "wape_year": 0.2658147926109085,
+    "mape_week_store": 0.0369584806890365,
+    "year_error_store": 0.025146353880400762,
+    "largest_overforecast": {
+     "product": "FOODS_1_204",
+     "forecast": 5783.87,
+     "sold": 960.0
+    }
+   },
+   "bounded": {
+    "r2_year": 0.8876970413017892,
+    "wape_year": 0.2658147926109085,
+    "mape_week_store": 0.0369584806890365,
+    "year_error_store": 0.025146353880400762,
+    "largest_overforecast": {
+     "product": "FOODS_1_204",
+     "forecast": 5783.87,
+     "sold": 960.0
+    }
+   },
+   "weeks_bounded": 0,
+   "products_bounded": 0,
+   "reproduces_the_cache": true
+  },
+  {
+   "long_share": 0.5,
+   "multiple": 2.0,
+   "rows": 2926978,
+   "seconds": 298,
+   "as_returned": {
+    "r2_year": -194.8549053519886,
+    "wape_year": 0.834475756098289,
+    "mape_week_store": 0.5683877510440349,
+    "year_error_store": 0.557232280540221,
+    "largest_overforecast": {
+     "product": "FOODS_1_204",
+     "forecast": 754833.88,
+     "sold": 960.0
+    }
+   },
+   "bounded": {
+    "r2_year": 0.8728443518247296,
+    "wape_year": 0.268043174344151,
+    "mape_week_store": 0.03786189600949467,
+    "year_error_store": 0.02179157740159199,
+    "largest_overforecast": {
+     "product": "FOODS_1_204",
+     "forecast": 8892.48,
+     "sold": 960.0
+    }
+   },
+   "weeks_bounded": 60,
+   "products_bounded": 2
+  }
+ ]
+}
