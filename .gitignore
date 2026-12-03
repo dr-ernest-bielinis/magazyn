@@ -27,3 +27,6 @@ build/
 .claude/settings.local.json
 .idea/
 .vscode/
+
+# the calibration computed last; its record (results/calibrations/) is what is kept
+results/_candidate/

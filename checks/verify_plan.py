@@ -1,10 +1,11 @@
 """Independent recomputation of the numbers the app shows, from the raw M5 files.
 
-    python checks/verify_plan.py <M5 folder or zip> <results folder>
+    python checks/verify_plan.py <M5 folder or zip> <results folder> [--cache <folder>] [--record <file>]
 
 Uses numpy and pandas only, no function of the `magazyn` package. Inputs: the
-raw CSV files and the cached model forecasts (results/cache/plan_*.npz). What
-lies between them and the app is written again here, in its own words:
+raw CSV files and the cached model forecasts (the file plan.json names, looked
+for in <results folder>/cache or in the folder given with --cache). What lies
+between them and the app is written again here, in its own words:
 
     weekly sales            daily file -> Walmart weeks, store filter, shelf prices
     who is in the plan      weeks since the first sale, sales in the last 52 weeks
@@ -24,9 +25,13 @@ lies between them and the app is written again here, in its own words:
                             the final model, on every year of the past
     the fit                 the final model's one-week-ahead values against the sales of the whole past,
                             and the count of its training rows
+    the calibration         which forecasts the plan line is made of, as the settings say; with --record,
+                            the record the workbench shows against plan.json and the means of its tests
 
 Every recomputed number is compared with results/plan.json; the script prints
 each comparison and ends with ALL CHECKS PASSED or the list of differences.
+With --record and no difference, the record is stamped with the number of
+comparisons: the workbench shows only stamped records.
 What it cannot recompute is the model itself: its forecasts are taken from the
 cache as they are (the test suite covers the model: no look-ahead, same result
 on a second run).
@@ -93,14 +98,19 @@ def wape(a, f):
     return float(np.abs(a - f).sum() / a.sum())
 
 
-def main(m5: Path, res_dir: Path) -> bool:
+def main(m5: Path, res_dir: Path, cache_dir: Path | None = None, record_path: Path | None = None) -> bool:
     R = json.loads((res_dir / "plan.json").read_text(encoding="utf-8"))
     cfg, P = R["meta"]["config"], R["products"]
-    caches = sorted((res_dir / "cache").glob("plan_*.npz"), key=lambda p: p.stat().st_mtime)
-    if not caches:
-        sys.exit(f"no cached forecasts in {res_dir / 'cache'}; run `magazyn plan` first")
+    cache_dir = cache_dir or res_dir / "cache"
+    if R["meta"].get("forecasts"):  # the results name the forecasts they were made from
+        caches = [cache_dir / R["meta"]["forecasts"]]
+    else:  # results written before they did: the newest file of the folder
+        caches = sorted(cache_dir.glob("plan_*.npz"), key=lambda p: p.stat().st_mtime)
+    if not caches or not caches[-1].is_file():
+        sys.exit(f"no cached forecasts in {cache_dir}; run `magazyn plan` first")
     with np.load(caches[-1]) as archive:  # read every array once; the archive itself decompresses on each access
         fc = {key: archive[key] for key in archive.files}
+    chosen = cfg.get("members", ["model", "copy", "season"])  # the forecasts the plan line is the mean of
     origins = [int(o) for o in fc["origins"]]
     rep = Report()
 
@@ -246,7 +256,9 @@ def main(m5: Path, res_dir: Path) -> bool:
     D, shrunk, is_cal = np.column_stack(cols), np.array(shrunk), np.array(is_cal)
     rep.check("columns of the calendar regression", D.shape[1], R["model"]["shape"]["columns"])
     ridge = R["model"]["shape"]["ridge"]
-    rep.check("forecasts averaged into the plan line", " ".join(R["model"]["shape"]["members"]), "model copy season")
+    rep.check("forecasts averaged into the plan line", " ".join(chosen), " ".join(R["model"]["shape"]["members"]))
+    rep.check("the plan line is made of known forecasts, each once",
+              "yes" if chosen and set(chosen) <= {"model", "copy", "season"} and len(set(chosen)) == len(chosen) else "no", "yes")
 
     def regression(series: np.ndarray, upto: int):
         """Ridge fit on the weeks before `upto`: log sales relative to the centred 52-week mean. Also the weeks used and their targets."""
@@ -283,8 +295,9 @@ def main(m5: Path, res_dir: Path) -> bool:
     LINES = ("model", "copy_plain", "copy", "season", "pair", "plan", "hindsight")
 
     def shaped(model: np.ndarray, o: int, members: np.ndarray):
-        """Product forecasts whose department totals are the mean of the forecasts the department has:
-        the model's curve, last year's weeks on the new calendar, the season line of the regression."""
+        """Product forecasts whose department totals are the mean of the chosen forecasts the department has:
+        the model's curve, last year's weeks on the new calendar, the season line of the regression.
+        A department with none of the chosen ones keeps the model's curve."""
         out = np.full(model.shape, np.nan)
         lines = {name: np.zeros((len(depts), H)) for name in LINES} | {"change": np.ones((len(depts), H)), "count": [0] * len(depts)}
         full_year = members & (first <= o - H)
@@ -296,17 +309,16 @@ def main(m5: Path, res_dir: Path) -> bool:
             change = change_of(beta, o)
             old, young = m & full_year, m & ~full_year
             g = model[m].sum(axis=0)
-            averaged = [g]
+            has = {"model": g}
             copy, plain, season, hindsight = g.copy(), g.copy(), g.copy(), g.copy()
             if old.any() and weekly[old, o - H : o].sum() > 0:
                 last = weekly[old, o - H : o].sum(axis=0)
-                copy = last * change * model[old].sum() / (last * change).sum() + model[young].sum(axis=0)
+                copy = has["copy"] = last * change * model[old].sum() / (last * change).sum() + model[young].sum(axis=0)
                 plain = last * model[old].sum() / last.sum() + model[young].sum(axis=0)
-                averaged.append(copy)
             shares = season_of(beta, o)
             if shares is not None and g.sum() > 0:
-                season = g.sum() * shares
-                averaged.append(season)
+                season = has["season"] = g.sum() * shares
+            averaged = [has[name] for name in ("model", "copy", "season") if name in chosen and name in has] or [g]
             if known[j] is not None and g.sum() > 0:
                 hindsight = g.sum() * season_of(known[j], o)
             line = sum(averaged) / len(averaged)
@@ -667,17 +679,79 @@ def main(m5: Path, res_dir: Path) -> bool:
         rep.check(f"{key}: expected", money[key][0], summary[f"{key}_expected"], tol=1e-7)
         rep.check(f"{key}: realised", money[key][1], summary[f"{key}_realised"], tol=1e-7)
 
+    # ---- the record of the calibration, as the workbench shows it ---------------------------
+    record = None
+    if record_path is not None:
+        print("Record of the calibration")
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        cal, acc = R["meta"]["calibration"], record["accuracy"]
+        year, month, store = R["model"]["products"]["year"], R["model"]["products"]["month"], R["scopes"]["store"]
+        code = f"learner={cfg['model']['learner']};groups={','.join(cfg['model']['groups'])};line={','.join(chosen)}"
+        rep.check("record: settings as one line", code, record["code"])
+        rep.check("record: the same settings in plan.json", cal["code"], record["code"])
+        rep.check("record: name of the calibration", cal["id"], record["id"])
+        rep.check("record: written for this run", R["meta"]["generated"], record["generated"])
+        rep.check("record: algorithm, groups and line", " ".join([record["learner"], *record["groups"], *record["line"]]),
+                  " ".join([cfg["model"]["learner"], *cfg["model"]["groups"], *chosen]))
+        blocked = [name for name, differs in (("learner", cfg["model"]["learner"] != "boosting_poisson"),
+                                              ("line", chosen != ["model", "copy", "season"])) if differs]
+        rep.check("record: what keeps it out of the client app", " ".join(blocked), " ".join(record["blocked"]))
+        rep.check("record: the same in plan.json", " ".join(cal["blocked"]), " ".join(record["blocked"]))
+        rep.check("record: variables", sum(R["model"]["feature_groups"].values()), record["model"]["features"])
+        rep.check("record: groups of variables", " ".join(R["model"]["feature_groups"]), " ".join(record["groups"]))
+        rep.check("record: tests", len(R["model"]["folds"]), len(record["tests"]["folds"]))
+        half = len(R["model"]["folds"]) // 2
+        rep.check("record: tests that decide between approaches", half, record["tests"]["choice_folds"])
+        for key, source, name in (("year_r2", year["folds"], "year"), ("week_r2", store["accuracy"]["folds"], "week")):
+            values = [fold["r2"] for fold in source]
+            rep.same(f"record: R2 of every test ({name})", values, [fold[key] for fold in record["tests"]["folds"]])
+            rep.check(f"record: {name}, mean R2 of the tests that decide", float(np.mean(values[:half])), acc[name]["choice"]["chosen"])
+            rep.check(f"record: {name}, mean R2 of the later tests", float(np.mean(values[half:])), acc[name]["choice"]["confirmed"])
+            rep.check(f"record: {name}, R2 of the last test", values[-1], acc[name]["choice"]["last"])
+        for name, mine, theirs in (
+            ("year, test R2", year["test"]["r2"], acc["year"]["test_r2"]), ("year, training R2", year["train_all"]["r2"], acc["year"]["train_r2"]),
+            ("year, test WAPE", year["test"]["wape"], acc["year"]["test_wape"]), ("year, training WAPE", year["train_all"]["wape"], acc["year"]["train_wape"]),
+            ("year, R2 of ordering as last year", year["comparable"]["last_year_r2"], acc["year"]["last_year_r2"]),
+            ("year, R2 against last year", year["comparable"]["r2_against_last_year"], acc["year"]["against_last_year"]),
+            ("month, test R2", month["test"]["r2"], acc["month"]["test_r2"]), ("month, training R2", month["train_all"]["r2"], acc["month"]["train_r2"]),
+            ("month, R2 against last year", month["comparable"]["r2_against_last_year"], acc["month"]["against_last_year"]),
+            ("week, test R2", store["accuracy"]["test"]["r2"], acc["week"]["test_r2"]), ("week, training R2", store["accuracy"]["train_all"]["r2"], acc["week"]["train_r2"]),
+            ("week, test MAPE", store["accuracy"]["test"]["mape"], acc["week"]["test_mape"]), ("week, R2 of the fit", store["fit"]["r2"], acc["week"]["fit_r2"]),
+            ("store, error of the yearly total on the tests", store["accuracy"]["test"]["year_error"], acc["week"]["test_year_error"]),
+            ("store, error of the yearly total in training", store["accuracy"]["train_all"]["year_error"], acc["week"]["train_year_error"]),
+            ("week, R2 of hindsight", R["model"]["shape"]["comparison"]["hindsight"]["r2"], acc["week"]["hindsight_r2"]),
+            ("plan, units", R["totals"]["plan_units"], record["plan"]["units"]), ("plan, value", R["totals"]["plan_value"], record["plan"]["value"]),
+            ("plan, products ordered less", R["totals"]["less"]["n"], record["plan"]["less"]), ("plan, products ordered more", R["totals"]["more"]["n"], record["plan"]["more"]),
+            ("training rows", R["model"]["training"]["rows"], record["model"]["rows"]),
+            ("weeks changed by the bound in the tests", R["model"]["guard"]["test"]["weeks"], record["model"]["guard"]["test_weeks"]),
+        ):
+            rep.check(f"record: {name}", mine, theirs)
+
     print(f"\n{rep.n} comparisons, {len(rep.failed)} differences")
     if rep.failed:
         print("DIFFERENCES:")
         for name in rep.failed:
             print("  " + name)
         return False
+    if record is not None:  # the stamp: this record is an extract of results that a second implementation reproduced
+        record["checks"]["verify_plan"] = {"comparisons": rep.n, "differences": 0}
+        record_path.write_text(json.dumps(record, ensure_ascii=False, allow_nan=False, indent=1) + "\n", encoding="utf-8")
+        print(f"Stamped {record_path}")
     print("ALL CHECKS PASSED")
     return True
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    args, options = [], {}
+    argv = sys.argv[1:]
+    while argv:
+        arg = argv.pop(0)
+        if arg in ("--cache", "--record") and argv:
+            options[arg] = Path(argv.pop(0))
+        elif arg.startswith("--"):
+            sys.exit(__doc__)
+        else:
+            args.append(arg)
+    if len(args) != 2:
         sys.exit(__doc__)
-    sys.exit(0 if main(Path(sys.argv[1]), Path(sys.argv[2])) else 1)
+    sys.exit(0 if main(Path(args[0]), Path(args[1]), options.get("--cache"), options.get("--record")) else 1)

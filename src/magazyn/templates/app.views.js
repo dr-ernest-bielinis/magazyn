@@ -29,7 +29,7 @@ const REFS = {
   walmart: ["Wal-Mart Stores, Inc. (2017). Annual Report to Shareholders for the fiscal year ended January 31, 2017 (Exhibit 13 to Form 10-K): gross profit rate 24.9%. U.S. Securities and Exchange Commission.", "https://www.sec.gov/Archives/edgar/data/0000104169/000010416917000021/wmtars-1312017.htm"],
 };
 const refItem = k => h("li", {}, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null);
-const refs = (...keys) => [head3(L("Źródła", "Sources")), h("ol", { class: "refs" }, ...keys.map(refItem))];
+const refs = (...keys) => [head3(L("Źródła", "Sources")), h("ol", { class: "refs" }, ...keys.filter(Boolean).map(refItem))];  // a source that does not apply is passed as null
 
 const CFG = R.meta.config, YEAR = R.model.products.year, MONTHLY = R.model.products.month, STORE = R.scopes.store, CHECK = R.money_check.summary;
 const STATE_NAME = { CA: ["Kalifornia", "California"], TX: ["Teksas", "Texas"], WI: ["Wisconsin", "Wisconsin"] };
@@ -165,6 +165,17 @@ function openProduct(i, push = false) {
 
 /* ================================================================ the model in words, equations and measures */
 const MODEL = R.model, SPEC = MODEL.spec, TRAIN = MODEL.training, SHAPE = MODEL.shape, GUARD = MODEL.guard;
+/* The model's variables come in groups, and a calibration may leave a group out: every sentence about them is built from the groups in the results. */
+const N_GROUPS = Object.keys(MODEL.feature_groups).length, hasGroup = g => g in MODEL.feature_groups, CLIMATE = hasGroup("climate");
+const nVariables = () => `${F.int(MODEL.features)} ${L(plForm(MODEL.features, "zmienna", "zmienne", "zmiennych"), MODEL.features === 1 ? "variable" : "variables")}`;
+const inGroups = () => L(`w ${N_GROUPS} ${N_GROUPS === 1 ? "grupie" : "grupach"}`, `in ${N_GROUPS} ${N_GROUPS === 1 ? "group" : "groups"}`);
+function variablesText() {
+  const list = pairs => pairs.filter(([g]) => hasGroup(g)).map(([, text]) => text).join(", ");
+  const product = list([["level", L("poziom, trend", "level, trend")], ["assortment", L("cena", "price")], ["season", L("te same tygodnie rok i dwa lata wcześniej", "the same weeks one and two years earlier")]]);
+  const week = list([["season", L("sezon", "season")], ["events", L("święta", "holidays")], ["calendar", L("dni SNAP", "SNAP days")], ["climate", L("długość dnia", "day length")]]);
+  const about = [product && L(`o produkcie (${product})`, `about the product (${product})`), week && L(`o tygodniu, którego dotyczy prognoza (${week})`, `about the week being forecast (${week})`)].filter(Boolean).join(L(" i ", " and "));
+  return L(`${nVariables()}: co po tygodniu ${v("o")} wiadomo ${about}`, `${nVariables()}: what is known after week ${v("o")} ${about}`);
+}
 const nForecasts = n => `${F.int(n)}${NB}${L(plForm(n, "prognozę", "prognozy", "prognoz"), n === 1 ? "forecast" : "forecasts")}`;
 const N_EVENTS = SHAPE.calendar_columns - 2 - SHAPE.leads.length * MAJOR.length, N_AROUND = SHAPE.leads.length * MAJOR.length;
 const shareOf = (part, whole) => F.pct(part / whole, part / whole < 0.1 ? 1 : 0);
@@ -244,7 +255,7 @@ const modelFacts = () => facts([
   [L("Funkcja straty", "Loss function"), L("Poissona", "Poisson"), L("z łączem logarytmicznym: prognoza jest zawsze dodatnia", "with a log link: a forecast is always positive")],
   [L("Drzewa", "Trees"), F.int(SPEC.trees), L(`do ${SPEC.max_leaf_nodes} liści, co najmniej ${SPEC.min_samples_leaf} przykładów w liściu`, `up to ${SPEC.max_leaf_nodes} leaves, at least ${SPEC.min_samples_leaf} examples per leaf`)],
   [L("Tempo uczenia", "Learning rate"), F.dec(SPEC.learning_rate, 2), L(`regularyzacja L2: ${F.dec(SPEC.l2_regularization, 0)}`, `L2 regularisation: ${F.dec(SPEC.l2_regularization, 0)}`)],
-  [L("Zmienne", "Variables"), F.int(MODEL.features), L(`w ${Object.keys(MODEL.feature_groups).length} grupach; każda dzielona na najwyżej ${SPEC.max_bins} przedziałów`, `in ${Object.keys(MODEL.feature_groups).length} groups; each cut into at most ${SPEC.max_bins} bins`)],
+  [L("Zmienne", "Variables"), F.int(MODEL.features), L(`${inGroups()}; każda dzielona na najwyżej ${SPEC.max_bins} przedziałów`, `${inGroups()}; each cut into at most ${SPEC.max_bins} bins`)],
   [L("Zakres", "Scope"), L("Jeden model", "One model"), L(`dla ${nProducts(N)} i każdego z ${H} tygodni naprzód`, `for ${nProducts(N)} and each of the ${H} weeks ahead`)],
   [L("Uczenie", "Training"), nWeeks(TRAIN.weeks), L(`cała przeszłość, ${F.int(TRAIN.rows)} przykładów`, `the whole past, ${F.int(TRAIN.rows)} examples`)],
 ], "spec");
@@ -279,8 +290,7 @@ const EQS = {
     rows: () => ["\\hat{y}_{i,o+h} = \\min( L_{i,o} \\cdot \\exp F(x_{i,o,h}), c \\cdot \\max_{t \\le o} y_{i,t} )", "F(x) = F_0 + \\nu \\sum_{m=1}^{M} f_m(x)"],
     where: () => [
       ["\\hat{y}_{i,o+h}", L(`prognoza sprzedaży produktu ${v("i")} w tygodniu ${v("o")} + ${v("h")}, zrobiona po tygodniu ${v("o")}; ${v("h")} od 1 do ${H}`, `forecast of the sales of product ${v("i")} in week ${v("o")} + ${v("h")}, made after week ${v("o")}; ${v("h")} from 1 to ${H}`)],
-      ["x_{i,o,h}", L(`${MODEL.features} zmiennych: co po tygodniu ${v("o")} wiadomo o produkcie (poziom, trend, cena, te same tygodnie rok i dwa lata wcześniej) i o tygodniu, którego dotyczy prognoza (sezon, święta, dni SNAP, długość dnia)`,
-        `${MODEL.features} variables: what is known after week ${v("o")} about the product (level, trend, price, the same weeks one and two years earlier) and about the week being forecast (season, holidays, SNAP days, day length)`)],
+      ["x_{i,o,h}", variablesText()],
       ["f_m", L(`drzewo decyzyjne numer ${v("m")}: do ${SPEC.max_leaf_nodes} liści, co najmniej ${SPEC.min_samples_leaf} przykładów w liściu`, `decision tree number ${v("m")}: up to ${SPEC.max_leaf_nodes} leaves, at least ${SPEC.min_samples_leaf} examples per leaf`)],
       ["M, \\nu", L(`liczba drzew (${F.int(SPEC.trees)}) i tempo uczenia (${F.dec(SPEC.learning_rate, 2)})`, `the number of trees (${F.int(SPEC.trees)}) and the learning rate (${F.dec(SPEC.learning_rate, 2)})`)],
       ["F_0", L("wartość początkowa: logarytm średniego mnożnika w danych uczących, ważonego poziomem produktu", "the starting value: the logarithm of the mean multiplier in the training data, weighted by the product's level")],
@@ -880,14 +890,14 @@ const METHOD = {
         ...trainingText(),
         head3(L("Równania", "Equations")),
         ...equations("level", "model", "loss"),
-        head3(L(`${m.features} zmiennych w ${Object.keys(m.feature_groups).length} grupach`, `${m.features} variables in ${Object.keys(m.feature_groups).length} groups`)),
+        head3(`${nVariables()} ${inGroups()}`),
         simpleTable([L("Grupa", "Group"), L("Zmienne", "Variables"), L("Wzrost błędu po wymieszaniu", "Rise of the error when shuffled")],
           Object.entries(m.feature_groups).map(([g, n]) => [pick(NAMES.group[g]), F.int(n), F.signed(m.importance[g] ? m.importance[g].product_week : null, v => F.pct(v, 1))])),
         para(L("Wzrost błędu: o ile rośnie błąd prognoz ostatniego testu (produkt-tydzień), gdy wartości grupy zmiennych zostaną losowo wymieszane między wierszami. Zero oznacza, że model z grupy nie korzysta.",
           "Rise of the error: how much the error of the last test's forecasts (product-week) grows when the values of a group of variables are shuffled across rows. Zero means the model does not use the group.")),
-        para(L("Zmienne klimatyczne to długość dnia i promieniowanie słoneczne na szerokości geograficznej Kalifornii, liczone wzorami FAO-56; nie wymagają prognozy pogody.",
+        CLIMATE && para(L("Zmienne klimatyczne to długość dnia i promieniowanie słoneczne na szerokości geograficznej Kalifornii, liczone wzorami FAO-56; nie wymagają prognozy pogody.",
           "The climate variables are day length and solar radiation at the latitude of California, computed with the FAO-56 equations; they need no weather forecast.")),
-        ...refs("gbm", "sklearn", "lgbm", "trees", "global", "direct", "m5", "fao"),
+        ...refs("gbm", "sklearn", "lgbm", "trees", "global", "direct", "m5", CLIMATE && "fao"),
       ];
     },
   }),
@@ -1323,7 +1333,7 @@ function viewMethod() {
       glossary()),
     h("section", { class: "card", id: "literature" },
       h("header", {}, h("div", { class: "t" }, h("h2", { text: L("Literatura", "Literature") }), h("p", { class: "sub", text: L("Publikacje, na których opiera się metoda.", "The publications the method rests on.") }))),
-      h("div", { class: "body", id: "drBodyLike" }, h("ol", { class: "refs", id: "bibliography", style: "display:grid;gap:8px" }, ...Object.keys(REFS).map(k => h("li", { style: "font-size:13px;line-height:1.5;color:var(--ink-2)" }, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null))))),
+      h("div", { class: "body", id: "drBodyLike" }, h("ol", { class: "refs", id: "bibliography", style: "display:grid;gap:8px" }, ...Object.keys(REFS).filter(k => k !== "fao" || CLIMATE).map(k => h("li", { style: "font-size:13px;line-height:1.5;color:var(--ink-2)" }, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null))))),
   ];
 }
 
@@ -1362,8 +1372,11 @@ function renderShell() {
     h("button", { class: "btn primary", id: "downloads", onclick: openDownloads }, icon("download"), h("span", { text: L("Pobierz plan", "Download the plan") })));
   fill($("drClose"), icon("close"));
   $("drClose").setAttribute("aria-label", L("Zamknij", "Close"));
-  $("foot").textContent = L(`Magazyn działa tu na publicznych danych sprzedaży Walmart z konkursu M5: sklep ${R.meta.store}, ${stateName()}. Obliczenia z ${dNum(iso(R.meta.generated.slice(0, 10)))}.`,
-    `Magazyn runs here on public Walmart sales data from the M5 competition: store ${R.meta.store}, ${stateName()}. Computed on ${dNum(iso(R.meta.generated.slice(0, 10)))}.`);
+  // the workbench of the model is a second page of the same site; a copy of this file opened from disk may not have it next to it
+  const workbench = location.protocol !== "file:" && h("a", { id: "workbench", href: "pracownia.html", text: L("Pracownia modelu", "The workbench of the model") });
+  fill($("foot"), L(`Magazyn działa tu na publicznych danych sprzedaży Walmart z konkursu M5: sklep ${R.meta.store}, ${stateName()}. Obliczenia z ${dNum(iso(R.meta.generated.slice(0, 10)))}.`,
+    `Magazyn runs here on public Walmart sales data from the M5 competition: store ${R.meta.store}, ${stateName()}. Computed on ${dNum(iso(R.meta.generated.slice(0, 10)))}.`),
+    workbench && [L(" Dla analityka: ", " For the analyst: "), workbench, "."]);
 }
 function render(enter = false) {
   live = [];

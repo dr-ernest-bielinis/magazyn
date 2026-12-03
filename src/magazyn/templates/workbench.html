@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Magazyn</title>
+<meta name="description" content="The workbench of the model behind the Magazyn order plan: which calibration feeds the client app, every measured approach next to it, and the settings of a new run. Polish and English.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Magazyn: the workbench of the model">
+<meta property="og:description" content="Algorithms, groups of variables and make-ups of the weekly line measured side by side on real Walmart sales (M5); a new run is started on GitHub and takes effect after approval.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231f6fd6'/%3E%3Cpath d='M8.5 22V10.5l7.5 9 7.5-9V22' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+/*__STYLE__*/
+/* ------------------------------------------------------------------ the workbench */
+.side-link { display: flex; align-items: center; gap: 9px; margin: 14px 2px 0; padding: 10px 12px; border: 1px solid var(--side-line); border-radius: 10px; color: var(--side-ink); font-size: 13.5px; font-weight: 500; text-decoration: none; }
+.side-link:hover { background: var(--side-hover); text-decoration: none; }
+.side-link svg { color: #7fb0f0; }
+.chip.now { background: var(--plan); color: #fff; }
+.chip.now i { background: #fff; }
+tr.now td { background: var(--plan-zone); }
+tr.now td:first-child { box-shadow: inset 3px 0 0 var(--plan); }
+td.name { text-align: left; white-space: normal; min-width: 250px; }
+td.name b { display: block; font-weight: 600; }
+td.name span { display: block; font-size: 12.5px; color: var(--ink-2); line-height: 1.4; }
+td.name span.chip { display: inline-flex; margin-top: 6px; font-size: 12.5px; color: var(--ink); }
+td.name span.chip.now { color: #fff; }
+td.top { font-weight: 600; }
+th.group { text-align: center; border-bottom: 0; padding-bottom: 2px; color: var(--ink); font-weight: 600; }
+th.sep, td.sep { border-left: 1px solid var(--line-2); }
+#board thead tr + tr th:first-child { padding-left: 12px; }
+#board th.group { white-space: nowrap; }
+#questions { flex: none; flex-wrap: wrap; }
+#questions button { white-space: nowrap; }
+@media (max-width: 640px) { #questions { width: 100%; } #questions button { flex: 1 1 auto; } }
+.tests-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-2); padding: 0 20px 14px; }
+.tests-key span { display: inline-flex; align-items: center; gap: 7px; }
+.tests-key i { width: 10px; height: 10px; border-radius: 3px; background: var(--plan); flex: none; }
+.tests-key i.later { background: var(--ink-3); }
+td .mark { display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--plan); margin-right: 8px; vertical-align: 1px; }
+td .mark.later { background: var(--ink-3); }
+.builder { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 22px; align-items: start; }
+.builder > .picks { display: grid; gap: 22px; }
+.builder .run { position: sticky; top: 84px; }
+.opts { display: grid; gap: 8px; }
+.opt { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 12px; align-items: start; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: var(--r-md); background: var(--surface); cursor: pointer; }
+.opt:hover { border-color: var(--ink-3); }
+.opt.on { border-color: var(--plan); background: var(--plan-soft); }
+.opt input { margin: 3px 0 0; width: 17px; height: 17px; accent-color: var(--plan); }
+.opt b { font-weight: 600; line-height: 1.35; }
+.opt .n { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.6; }
+.opt p { grid-column: 2 / -1; font-size: 13.5px; color: var(--ink-2); line-height: 1.45; }
+.opt.off { cursor: default; opacity: .62; }
+.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13px; line-height: 1.55; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line-2); overflow-wrap: break-word; color: var(--ink); }
+.verdict { padding: 12px 14px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--line-2); font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.verdict b { color: var(--ink); font-weight: 600; }
+.verdict.yes { background: var(--plan-soft); border-color: var(--plan-line); }
+ol.path { display: grid; gap: 0; counter-reset: p; }
+ol.path > li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px 14px; padding: 14px 20px; border-top: 1px solid var(--line-2); counter-increment: p; }
+ol.path > li:first-child { border-top: 0; }
+ol.path > li::before { content: counter(p); width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--canvas); font-size: 13px; font-weight: 600; display: grid; place-items: center; margin-top: 1px; }
+ol.path b { font-weight: 600; }
+ol.path p { grid-column: 2; font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+ol.path .btn { grid-column: 2; justify-self: start; margin-top: 6px; }
+#pathSteps p, #rules p { max-width: 92ch; }
+.run ol.path > li { padding: 12px 0; }
+.stack { display: grid; gap: 12px; }
+.kpi .val.neg { color: var(--ink); }
+@media (max-width: 1020px) { .builder { grid-template-columns: minmax(0, 1fr); } .builder .run { position: static; } }
+@media (max-width: 640px) { .tests-key { padding: 0 16px 12px; } ol.path > li { padding: 12px 16px; } .run ol.path > li { padding: 12px 0; } td.name { min-width: 200px; } }
+</style>
+</head>
+<body>
+<noscript><p style="padding:24px;font:16px/1.5 system-ui,sans-serif">Pracownia modelu potrzebuje JavaScriptu w przeglądarce. · The workbench needs JavaScript in the browser.</p></noscript>
+<div id="app">
+  <aside id="side"><div class="side-in">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1f6fd6"/><path d="M8.5 22V10.5l7.5 9 7.5-9V22" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>Magazyn</b><span id="brandSub"></span></div>
+    </div>
+    <div class="store" id="storeCard"></div>
+    <nav id="nav" aria-label="Menu"></nav>
+    <a class="side-link" id="clientLink" href="index.html"></a>
+    <div class="side-foot" id="sideFoot"></div>
+  </div></aside>
+  <div id="main">
+    <header id="top">
+      <div class="top-brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1f6fd6"/><path d="M8.5 22V10.5l7.5 9 7.5-9V22" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div><b>Magazyn</b><span id="topStore"></span></div>
+      </div>
+      <div class="where"><b id="viewTitle"></b><span id="viewStore"></span></div>
+      <div class="tools" id="tools"></div>
+    </header>
+    <main id="view" tabindex="-1"></main>
+    <footer id="foot"></footer>
+  </div>
+  <nav id="dock" aria-label="Menu"></nav>
+</div>
+<div id="veil"></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="drTitle" aria-hidden="true">
+  <header><div class="t"><h2 id="drTitle"></h2><p id="drSub"></p></div><button class="icon-btn" id="drClose"></button></header>
+  <div id="drBody"></div>
+</aside>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

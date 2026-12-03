@@ -6,6 +6,15 @@ The product:
     magazyn plan --m5 path/to/m5     the same with an explicit zip archive or folder with the CSV files
     magazyn app                      rebuild the app from results/plan.json without recomputing
 
+The workbench of the model (docs/pracownia.html), for the person who calibrates it:
+
+    magazyn calibrate --set "..."    compute one calibration (algorithm, groups of variables, make-up of the weekly
+                                     line) into results/_candidate, with its record
+    magazyn compare                  the candidate next to the calibration in use (the text of a proposal)
+    magazyn keep                     file the verified candidate's record among the measured calibrations
+    magazyn promote                  make the verified candidate the input of the client app
+    magazyn workbench                rebuild the workbench from the records and results/plan.json
+
 The analyses behind it (technical report, docs/analiza.html):
 
     magazyn run                      rolling-origin model comparison, safety stocks, service-level optimisation
@@ -330,6 +339,7 @@ def _plan_summary(results: dict) -> str:
 def cmd_plan(args: argparse.Namespace) -> int:
     from .planapp import render_app_file
     from .planrun import PlanConfig, run_plan
+    from .workbench import record_path, write_record
 
     path = _resolve_m5(args.m5)
     print(f"M5 data: {path}")
@@ -341,9 +351,84 @@ def cmd_plan(args: argparse.Namespace) -> int:
         sys.exit("--folds must be between 5 and 8")
     plan_json = run_plan(path, Path(args.out), cfg)
     page = render_app_file(plan_json, args.app)
-    print(_plan_summary(json.loads(plan_json.read_text(encoding="utf-8"))))
+    results = json.loads(plan_json.read_text(encoding="utf-8"))
+    record = write_record(results, record_path(args.out, results["meta"]["calibration"]["id"]))  # not stamped yet: checks/verify_plan.py --record does that
+    print(_plan_summary(results))
     print(f"results  {plan_json}")
+    print(f"record   {record}")
     print(f"app      {page}")
+    if args.open:
+        webbrowser.open(page.resolve().as_uri())
+    return 0
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    from .planrun import PlanConfig, parse_settings, publishable, settings_code
+    from .workbench import CANDIDATE, calibrate, candidate_record
+
+    try:
+        cfg = parse_settings(args.set, PlanConfig())
+    except ValueError as error:
+        sys.exit(f"--set: {error}")
+    blocked = publishable(cfg)
+    if args.for_client and blocked:  # said before the model is computed, not after
+        sys.exit(f"--for-client: the client app cannot describe this {' and '.join(blocked)}; "
+                 "run it without --for-client to measure it")
+    path = _resolve_m5(args.m5)
+    print(f"M5 data: {path}")
+    print(f"settings {settings_code(cfg)}")
+    plan_json = calibrate(path, cfg, Path(args.results))
+    results = json.loads(plan_json.read_text(encoding="utf-8"))
+    print(_plan_summary(results))
+    print(f"candidate {plan_json}")
+    print("client app: " + ("can take this calibration as its input (magazyn promote)" if not blocked
+                            else f"cannot describe this {' and '.join(blocked)}; the calibration is measured, not published (magazyn keep)"))
+    print(f"next     python checks/verify_plan.py {path} {Path(args.results) / CANDIDATE} --cache {Path(args.results) / 'cache'} "
+          f"--record {candidate_record(args.results)}")
+    return 0
+
+
+def cmd_keep(args: argparse.Namespace) -> int:
+    from .workbench import keep
+
+    try:
+        keep(Path(args.results))
+    except (ValueError, FileNotFoundError) as error:
+        sys.exit(str(error))
+    return 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    from .workbench import comparison
+
+    try:
+        text = comparison(Path(args.results))
+    except (ValueError, FileNotFoundError) as error:
+        sys.exit(str(error))
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    print(text, end="")
+    return 0
+
+
+def cmd_promote(args: argparse.Namespace) -> int:
+    from .workbench import promote
+
+    try:
+        promote(Path(args.results), args.app)
+    except (ValueError, FileNotFoundError) as error:
+        sys.exit(str(error))
+    return 0
+
+
+def cmd_workbench(args: argparse.Namespace) -> int:
+    from .workbench import render_workbench
+
+    try:
+        page = render_workbench(Path(args.results), args.out)
+    except (ValueError, FileNotFoundError) as error:
+        sys.exit(str(error))
+    print(f"workbench {page}")
     if args.open:
         webbrowser.open(page.resolve().as_uri())
     return 0
@@ -382,6 +467,34 @@ def build_parser() -> argparse.ArgumentParser:
     app_p.add_argument("--app", default="docs/index.html")
     app_p.add_argument("--open", action="store_true")
     app_p.set_defaults(func=cmd_app)
+
+    cal_p = sub.add_parser("calibrate", help="compute one calibration into results/_candidate, with its record")
+    cal_p.add_argument("--set", default="", metavar="SETTINGS",
+                       help='what to change, as the workbench writes it: "learner=...;groups=...;line=..." (a part left out keeps its default)')
+    cal_p.add_argument("--m5", help="M5 zip archive or folder with the CSV files (default: search below the current folder)")
+    cal_p.add_argument("--results", default="results", help="results folder: the candidate, the records and the cache live below it")
+    cal_p.add_argument("--for-client", action="store_true", help="stop at once when the client app cannot take these settings as its input")
+    cal_p.set_defaults(func=cmd_calibrate)
+
+    cmp_p = sub.add_parser("compare", help="the candidate next to the calibration in use, in Markdown")
+    cmp_p.add_argument("--results", default="results")
+    cmp_p.add_argument("--out", help="also write the text to this file")
+    cmp_p.set_defaults(func=cmd_compare)
+
+    keep_p = sub.add_parser("keep", help="file the verified candidate's record among the measured calibrations")
+    keep_p.add_argument("--results", default="results")
+    keep_p.set_defaults(func=cmd_keep)
+
+    pro_p = sub.add_parser("promote", help="make the verified candidate the input of the client app")
+    pro_p.add_argument("--results", default="results")
+    pro_p.add_argument("--app", default="docs/index.html")
+    pro_p.set_defaults(func=cmd_promote)
+
+    wb_p = sub.add_parser("workbench", help="rebuild the workbench of the model from the records")
+    wb_p.add_argument("--results", default="results")
+    wb_p.add_argument("--out", default="docs/pracownia.html")
+    wb_p.add_argument("--open", action="store_true")
+    wb_p.set_defaults(func=cmd_workbench)
 
     run_p = sub.add_parser("run", help="technical analysis: model comparison, safety stocks, service-level optimisation")
     run_p.add_argument("--m5", help="M5 zip archive or folder with the CSV files (default: search below the current folder)")

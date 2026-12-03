@@ -1,0 +1,116 @@
+# One recalibration of the model, started by hand: Actions -> recalibrate -> Run workflow.
+#
+# The settings are written by the workbench (docs/pracownia.html, "New run"). The run downloads the
+# M5 data, computes the calibration, has it reproduced by the second implementation, and files its
+# result as a branch with a pull request. Nothing on the site changes until that proposal is merged:
+# the merge is the approval. With "publish" the proposal also replaces the input of the client app.
+name: recalibrate
+
+on:
+  workflow_dispatch:
+    inputs:
+      settings:
+        description: "Settings from the workbench: learner=...;groups=...;line=...  (a part left out keeps its default)"
+        required: true
+        default: "learner=boosting_poisson;groups=level,assortment,season,climate,events,calendar;line=model,copy,season"
+        type: string
+      publish:
+        description: "Propose the result as the client app's input (otherwise it is only measured)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: recalibrate
+  cancel-in-progress: false
+
+env:
+  M5_URL: https://zenodo.org/records/12636070/files/m5-forecasting-accuracy.zip?download=1
+  M5_FILE: data/m5-forecasting-accuracy.zip
+
+jobs:
+  recalibrate:
+    name: Recalibrate and propose
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          python-version: "3.13"
+      - name: Install the project (packages as pinned in uv.lock)
+        run: uv sync --frozen
+
+      - name: Download the M5 data from Zenodo and verify the checksum of the archive
+        run: |
+          curl --fail --location --retry 5 --retry-delay 10 --silent --show-error --output "$M5_FILE" "$M5_URL"
+          uv run magazyn check --m5 "$M5_FILE"
+
+      - name: Compute the calibration
+        env:
+          SETTINGS: ${{ inputs.settings }}
+          FOR_CLIENT: ${{ inputs.publish && '--for-client' || '' }}
+        run: |
+          uv run magazyn calibrate --m5 "$M5_FILE" --set "$SETTINGS" $FOR_CLIENT
+          id=$(uv run python -c "import json; print(json.load(open('results/_candidate/plan.json'))['meta']['calibration']['id'])")
+          echo "CALIBRATION=$id" >> "$GITHUB_ENV"
+
+      - name: Reproduce it with the second implementation and stamp its record
+        run: uv run python checks/verify_plan.py "$M5_FILE" results/_candidate --cache results/cache --record results/_candidate/record.json
+
+      - name: Set it against the calibration in use
+        run: |
+          uv run magazyn compare --out proposal.md
+          cat proposal.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: File its record among the measured calibrations
+        if: ${{ !inputs.publish }}
+        run: uv run magazyn keep
+
+      - name: Make it the input of the client app and check the app in a browser
+        if: ${{ inputs.publish }}
+        run: |
+          uv run magazyn promote
+          uv run python checks/verify_app.py docs/index.html results/plan.json
+
+      - name: Rebuild the workbench and check it in a browser
+        run: |
+          uv run magazyn workbench
+          uv run python checks/verify_workbench.py docs/pracownia.html results
+
+      - name: File the proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          branch="calibration/$CALIBRATION-run$GITHUB_RUN_NUMBER"
+          title="Calibration $CALIBRATION: measured"
+          if [ "$PUBLISH" = "true" ]; then title="Calibration $CALIBRATION: new input of the client app"; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add results/calibrations docs/pracownia.html
+          if [ "$PUBLISH" = "true" ]; then git add results/plan.json results/plan_products.csv results/plan_weeks.csv results/plan_months.csv docs/index.html; fi
+          if git diff --cached --quiet -- results; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "Nothing to propose: this is the calibration in use, measured again. Its record stays the one of the run that is published." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit --quiet -m "$title" -m "$(cat proposal.md)"
+          git push --quiet origin "$branch"
+          compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$branch?expand=1"
+          {
+            echo ""
+            echo "### To approve"
+            if url=$(gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "$title" --body-file proposal.md 2>/dev/null); then
+              echo "Merge the proposal: $url"
+            else
+              echo "Open the proposal and merge it: $compare"
+            fi
+            echo ""
+            echo "Until it is merged nothing on the site changes."
+          } >> "$GITHUB_STEP_SUMMARY"
