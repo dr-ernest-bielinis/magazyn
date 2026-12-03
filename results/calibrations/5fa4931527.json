@@ -1,0 +1,272 @@
+{
+ "id": "5fa4931527",
+ "code": "learner=glm_poisson;groups=level,assortment,season,calendar;line=model,copy,season",
+ "blocked": [
+  "learner"
+ ],
+ "learner": "glm_poisson",
+ "groups": [
+  "level",
+  "assortment",
+  "season",
+  "calendar"
+ ],
+ "line": [
+  "model",
+  "copy",
+  "season"
+ ],
+ "generated": "2026-12-03 18:11",
+ "version": "0.8.0",
+ "software": {
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scikit_learn": "1.9.1"
+ },
+ "data": {
+  "store": "CA_1",
+  "state": "CA",
+  "products": 3049,
+  "weeks": 277,
+  "first_week": "2011-01-29",
+  "last_week_end": "2016-05-20",
+  "plan_start": "2016-05-21",
+  "plan_end": "2017-05-19",
+  "horizon": 52,
+  "files": [
+   {
+    "name": "calendar.csv",
+    "sha256": "d12b5914ef03e66649adf5dd9e996e6602251c22b7a6af8f1f7e3aa12f8860f5"
+   },
+   {
+    "name": "sales_train_evaluation.csv",
+    "sha256": "4b4a47c44c38380d2a9168216fea8c9ff2f31b1ddb772f8a0995952a038b8aa0"
+   },
+   {
+    "name": "sell_prices.csv",
+    "sha256": "9da3ad1f8b8ccacdbdc70612191dd375ec24a4ac6625c24b75b3bc60b0bed2ef"
+   }
+  ]
+ },
+ "model": {
+  "spec": {
+   "learner": "glm_poisson",
+   "library": "scikit-learn",
+   "version": "1.9.1",
+   "categorical": [
+    "dept",
+    "cat"
+   ],
+   "estimator": "PoissonRegressor",
+   "loss": "poisson",
+   "link": "log",
+   "alpha": 0.001,
+   "solver": "newton-cholesky",
+   "max_iter": 200,
+   "tail": 0.001
+  },
+  "features": 46,
+  "feature_groups": {
+   "level": 15,
+   "assortment": 4,
+   "season": 24,
+   "calendar": 3
+  },
+  "groups_available": {
+   "level": 15,
+   "assortment": 4,
+   "season": 24,
+   "climate": 3,
+   "events": 41,
+   "calendar": 3,
+   "macro": 4
+  },
+  "importance": {
+   "level": {
+    "product_week": 0.29757276595561777,
+    "store_week": 2.329562215002144
+   },
+   "assortment": {
+    "product_week": 0.007184857259978639,
+    "store_week": 0.3986087381350327
+   },
+   "season": {
+    "product_week": 0.016599524035798785,
+    "store_week": 0.27253413650847924
+   },
+   "calendar": {
+    "product_week": 0.0006590316401919871,
+    "store_week": -0.008424037380974747
+   }
+  },
+  "macro": null,
+  "rows": 2347795,
+  "rows_possible": 28337004,
+  "guard": {
+   "factor": 3.0,
+   "plan_weeks": 0,
+   "test_weeks": 0,
+   "test_of_weeks": 1143064
+  },
+  "members_used": [
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3
+  ]
+ },
+ "tests": {
+  "folds": [
+   {
+    "origin": 134,
+    "plan_start": "2013-08-24",
+    "test_end": "2014-08-22",
+    "n": 2449,
+    "year_r2": 0.8590445071996853,
+    "year_wape": 0.2952710452089896,
+    "week_r2": -1.1407374714538023,
+    "week_mape": 0.09077198019434843
+   },
+   {
+    "origin": 147,
+    "plan_start": "2013-11-23",
+    "test_end": "2014-11-21",
+    "n": 2543,
+    "year_r2": 0.8729190893445944,
+    "year_wape": 0.27506959781354323,
+    "week_r2": -0.22881878780346399,
+    "week_mape": 0.052934457598348694
+   },
+   {
+    "origin": 160,
+    "plan_start": "2014-02-22",
+    "test_end": "2015-02-20",
+    "n": 2595,
+    "year_r2": 0.8634866901089446,
+    "year_wape": 0.2910658297552289,
+    "week_r2": 0.460804782622836,
+    "week_mape": 0.03761361887684614
+   },
+   {
+    "origin": 173,
+    "plan_start": "2014-05-24",
+    "test_end": "2015-05-22",
+    "n": 2705,
+    "year_r2": 0.8819737326696717,
+    "year_wape": 0.28454440502429934,
+    "week_r2": 0.14066437758295203,
+    "week_mape": 0.048683305207155775
+   },
+   {
+    "origin": 186,
+    "plan_start": "2014-08-23",
+    "test_end": "2015-08-21",
+    "n": 2834,
+    "year_r2": 0.8547641365088261,
+    "year_wape": 0.2841432349800094,
+    "week_r2": 0.2434450477082959,
+    "week_mape": 0.04528439895812298
+   },
+   {
+    "origin": 199,
+    "plan_start": "2014-11-22",
+    "test_end": "2015-11-20",
+    "n": 2899,
+    "year_r2": 0.8688496852862373,
+    "year_wape": 0.28215830422701776,
+    "week_r2": 0.05712230206582025,
+    "week_mape": 0.0496183868001732
+   },
+   {
+    "origin": 212,
+    "plan_start": "2015-02-21",
+    "test_end": "2016-02-19",
+    "n": 2949,
+    "year_r2": 0.8738422430178674,
+    "year_wape": 0.28393959548892833,
+    "week_r2": -0.08755223150650093,
+    "week_mape": 0.05966873313149152
+   },
+   {
+    "origin": 225,
+    "plan_start": "2015-05-23",
+    "test_end": "2016-05-20",
+    "n": 3008,
+    "year_r2": 0.8788248545647813,
+    "year_wape": 0.2795130821546376,
+    "week_r2": 0.17332733233980635,
+    "week_mape": 0.04838048860129907
+   }
+  ],
+  "choice_folds": 4
+ },
+ "accuracy": {
+  "year": {
+   "test_r2": 0.8689235276115439,
+   "test_r2_range": [
+    0.8547641365088261,
+    0.8819737326696717
+   ],
+   "test_wape": 0.28437110710476077,
+   "test_n": 21982,
+   "train_r2": 0.8705892972923006,
+   "train_wape": 0.27976061540645386,
+   "last_year_r2": 0.8314280343042177,
+   "comparable_r2": 0.8662997070308968,
+   "against_last_year": 0.20686519601729703,
+   "choice": {
+    "chosen": 0.8693560048307241,
+    "confirmed": 0.869070229844428,
+    "last": 0.8788248545647813
+   }
+  },
+  "month": {
+   "test_r2": 0.7441276695992833,
+   "test_wape": 0.42748235567738124,
+   "test_n": 285766,
+   "train_r2": 0.7490422375697026,
+   "last_year_r2": 0.5860794241047016,
+   "comparable_r2": 0.741905820743781,
+   "against_last_year": 0.37646448549224987
+  },
+  "week": {
+   "test_r2": -0.047718081055507094,
+   "test_r2_range": [
+    -1.1407374714538023,
+    0.460804782622836
+   ],
+   "test_mape": 0.05411942117097322,
+   "train_r2": 0.48105866184457324,
+   "train_mape": 0.04471429486085538,
+   "test_year_error": 0.046979779278097204,
+   "train_year_error": 0.019883176068471425,
+   "fit_r2": 0.8741482620296851,
+   "hindsight_r2": 0.09678362857992603,
+   "choice": {
+    "chosen": -0.19202177476286958,
+    "confirmed": 0.09658561265185539,
+    "last": 0.17332733233980635
+   }
+  }
+ },
+ "plan": {
+  "units": 1637189.0,
+  "value": 5263216.48,
+  "last_year_units": 1618605.0,
+  "products": 3048,
+  "less": 1211,
+  "more": 1200,
+  "same": 627,
+  "new": 10
+ },
+ "checks": {
+  "verify_plan": {
+   "comparisons": 261,
+   "differences": 0
+  }
+ }
+}
