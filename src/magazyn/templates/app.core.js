@@ -398,7 +398,7 @@ function timelineChart(el, key, opts = {}) {
 function yearChart(el, key, parts) {
   const S = R.scopes[key], small = (el.clientWidth || 720) < 560;
   const fr = plotFrame(el, small ? 280 : 350, { l: 44, r: 12, t: 14, b: 44 });
-  const all = [...S.last_year, ...S.high, ...S.low, ...(parts ? [...S.model, ...S.copy] : [])];
+  const all = [...S.last_year, ...S.high, ...S.low, ...(parts ? [...S.model, ...S.copy, ...S.season] : [])];
   const sc = niceScale(Math.min(...all) * 0.97, Math.max(...all) * 1.02, small ? 4 : 5);
   const x = w => fr.x0 + (fr.x1 - fr.x0) * w / (H - 1), y = v => fr.y1 - (fr.y1 - fr.y0) * (v - sc.lo) / (sc.hi - sc.lo);
   yAxis(fr, sc, y);
@@ -418,7 +418,7 @@ function yearChart(el, key, parts) {
   s("path", { class: "band", d: S.high.map((v, w) => `${w ? "L" : "M"}${x(w).toFixed(1)} ${y(v).toFixed(1)}`).join("") +
     S.low.map((v, w) => `L${x(H - 1 - w).toFixed(1)} ${y(S.low[H - 1 - w]).toFixed(1)}`).join("") + "Z" }, fr.svg);
   s("path", { class: "l-ghost", d: line(xs, S.last_year.map(y)) }, fr.svg);
-  if (parts) { s("path", { class: "l-a", d: line(xs, S.copy.map(y)) }, fr.svg); s("path", { class: "l-b", d: line(xs, S.model.map(y)) }, fr.svg); }
+  if (parts) { s("path", { class: "l-a", d: line(xs, S.copy.map(y)) }, fr.svg); s("path", { class: "l-b", d: line(xs, S.model.map(y)) }, fr.svg); s("path", { class: "l-c", d: line(xs, S.season.map(y)) }, fr.svg); }
   s("path", { class: "l-plan", d: line(xs, S.plan.map(y)) }, fr.svg);
   for (let w = 0; w < H; w++) {  // marks under the axis: a dot for a week with an event, a triangle where the calendar moves the plan by 1% or more
     if (CAL[T + w].events.length) s("circle", { class: "ev", cx: x(w), cy: fr.y1 + 30, r: 2.4 }, fr.svg);
@@ -431,7 +431,7 @@ function yearChart(el, key, parts) {
       [L("Plan", "Plan"), F.units(S.plan[w]), "dot-plan"],
       [L("8 z 10 tygodni", "8 weeks in 10"), `${F.int(S.low[w])}${DASH}${F.int(S.high[w])}`],
       [L("Rok temu", "Last year"), F.units(S.last_year[w])],
-      ...(parts ? [[L("Rok temu na nowym kalendarzu", "Last year on the new calendar"), F.units(S.copy[w]), "dot-more"], [L("Model", "Model"), F.units(S.model[w]), "dot-less"]] : []),
+      ...(parts ? [[L("Rok temu na nowym kalendarzu", "Last year on the new calendar"), F.units(S.copy[w]), "dot-more"], [L("Model", "Model"), F.units(S.model[w]), "dot-less"], [L("Typowy rok", "Typical year"), F.units(S.season[w]), "dot-past"]] : []),
       [L("Zmiana kalendarza", "Calendar change"), F.signed(S.change[w] - 1, v => F.pct(v, 1))],
     ], [ev.join(", "), Math.abs(S.change[w] - 1) >= 0.005 ? sentence(why) : ""].filter(Boolean).join(". ").replace(/\.\.$/, ".") || null);
     return [[y(S.last_year[w]), "past"], [y(S.plan[w]), "plan"]];

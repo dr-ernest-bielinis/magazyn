@@ -15,6 +15,8 @@ const REFS = {
   topdown: ["Athanasopoulos G., Ahmed R.A., Hyndman R.J. (2009). Hierarchical forecasts for Australian domestic tourism. International Journal of Forecasting, 25(1), 146–166.", "https://econpapers.repec.org/RePEc:eee:intfor:v:25:y:2009:i:1:p:146-166"],
   ridge: ["Hoerl A.E., Kennard R.W. (1970). Ridge regression: Biased estimation for nonorthogonal problems. Technometrics, 12(1), 55–67.", null],
   fpp: ["Hyndman R.J., Athanasopoulos G. (2021). Forecasting: Principles and Practice (3rd ed.). OTexts. Section 5.3: Fitted values and residuals.", "https://otexts.com/fpp3/residuals.html"],
+  dhr: ["Hyndman R.J., Athanasopoulos G. (2021). Forecasting: Principles and Practice (3rd ed.). OTexts. Section 10.5: Dynamic harmonic regression.", "https://otexts.com/fpp3/dhr.html"],
+  oos: ["Campbell J.Y., Thompson S.B. (2008). Predicting excess stock returns out of sample: Can anything beat the historical average? The Review of Financial Studies, 21(4), 1509–1531.", "https://doi.org/10.1093/rfs/hhm055"],
   tashman: ["Tashman L.J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. International Journal of Forecasting, 16(4), 437–450.", "https://doi.org/10.1016/S0169-2070(00)00065-0"],
   cv: ["Bergmeir C., Benítez J.M. (2012). On the use of cross-validation for time series predictor evaluation. Information Sciences, 191, 192–213.", "https://doi.org/10.1016/j.ins.2011.12.028"],
   measures: ["Hyndman R.J., Koehler A.B. (2006). Another look at measures of forecast accuracy. International Journal of Forecasting, 22(4), 679–688.", "https://doi.org/10.1016/j.ijforecast.2006.03.001"],
@@ -29,7 +31,7 @@ const REFS = {
 const refItem = k => h("li", {}, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null);
 const refs = (...keys) => [head3(L("Źródła", "Sources")), h("ol", { class: "refs" }, ...keys.map(refItem))];
 
-const CFG = R.meta.config, YEAR = R.model.products.year, STORE = R.scopes.store, CHECK = R.money_check.summary;
+const CFG = R.meta.config, YEAR = R.model.products.year, MONTHLY = R.model.products.month, STORE = R.scopes.store, CHECK = R.money_check.summary;
 const STATE_NAME = { CA: ["Kalifornia", "California"], TX: ["Teksas", "Texas"], WI: ["Wisconsin", "Wisconsin"] };
 const stateName = () => (STATE_NAME[R.meta.state] ? pick(STATE_NAME[R.meta.state]) : R.meta.state);
 const storeLine = () => L(`Sklep Walmart ${R.meta.store} · ${stateName()}, USA`, `Walmart store ${R.meta.store} · ${stateName()}, USA`);
@@ -168,6 +170,73 @@ const N_EVENTS = SHAPE.calendar_columns - 2 - SHAPE.leads.length * MAJOR.length,
 const shareOf = (part, whole) => F.pct(part / whole, part / whole < 0.1 ? 1 : 0);
 const v = name => `<i>${name}</i>`;  // a symbol of an equation named inside a sentence
 
+/* The weekly lines of the plan compared on the tests. A sentence that states an outcome is built from the numbers. */
+const LINES = SHAPE.comparison;
+const r2Moved = (a, b) => (a == null || b == null ? L("nie da się policzyć", "cannot be computed")
+  : b > a ? L(`wzrosło z ${F.pct(a, 1)} do ${F.pct(b, 1)}`, `rose from ${F.pct(a, 1)} to ${F.pct(b, 1)}`)
+  : b < a ? L(`spadło z ${F.pct(a, 1)} do ${F.pct(b, 1)}`, `fell from ${F.pct(a, 1)} to ${F.pct(b, 1)}`)
+  : L(`nie zmieniło się (${F.pct(a, 1)})`, `did not change (${F.pct(a, 1)})`));
+const lineErrorsText = () => {
+  const one = ["copy", "season", "model"].map(k => LINES[k].mape).filter(x => x != null), plan = LINES.plan.mape;
+  if (plan == null || !one.length) return null;
+  const lo = F.pct(Math.min(...one), 1), hi = F.pct(Math.max(...one), 1), span = lo === hi ? lo : `${lo}–${hi}`;
+  return para(plan < Math.min(...one)
+    ? L(`W testach średnia trafiała w tygodnie sklepu lepiej niż każde z trzech spojrzeń osobno: typowa pomyłka tygodnia ${F.pct(plan, 1)} wobec ${span}.`,
+      `In the tests the average hit the store's weeks better than each of the three views alone: a typical weekly error of ${F.pct(plan, 1)} against ${span}.`)
+    : L(`W testach typowa pomyłka tygodnia tej średniej wyniosła ${F.pct(plan, 1)}; trzy spojrzenia osobno: ${span}.`,
+      `In the tests the typical weekly error of this average was ${F.pct(plan, 1)}; the three views alone: ${span}.`));
+};
+/* What the plan does to the squared error of ordering as last year; the wording follows the sign. */
+const againstText = x => (x == null ? ""
+  : x >= 0 ? L(`Plan usuwa ${F.pct(x, 1)} błędu kwadratowego zamawiania jak rok temu.`, `The plan removes ${F.pct(x, 1)} of the squared error of ordering as last year.`)
+  : L(`Błąd kwadratowy planu jest o ${F.pct(-x, 1)} większy niż zamawiania jak rok temu.`, `The squared error of the plan is ${F.pct(-x, 1)} larger than that of ordering as last year.`));
+/* Weekly R2 inside single departments: reported as a range, with the reason it says little there. */
+const deptR2Text = () => {
+  const r = DEPTS.map(k => R.scopes[k].accuracy.test.r2).filter(x => x != null);
+  if (!r.length) return "";
+  return L(`W pojedynczych działach to R² wynosi od ${F.pct(Math.min(...r), 0)} do ${F.pct(Math.max(...r), 0)}: tygodnie jednego roku różnią się tam tak mało, że o wyniku decyduje błąd rocznego poziomu działu, a nie kolejność tygodni. Dlatego działy ocenia błąd tygodnia i błąd roku z tabeli.`,
+    `In single departments this R² runs from ${F.pct(Math.min(...r), 0)} to ${F.pct(Math.max(...r), 0)}: the weeks of one year differ so little there that the result is decided by the error of the department's yearly level, not by the order of the weeks. So departments are judged by the weekly and the yearly error of the table.`);
+};
+/* The tested years overlap: how many different weeks the tests cover. */
+const overlapText = () => {
+  const folds = MODEL.folds, n = folds.length, first = folds[0], last = folds[n - 1], weeks = last.origin + H - first.origin;
+  return weeks < n * H
+    ? L(`<b>Testy nachodzą na siebie.</b> ${n} testowanych lat obejmuje ${nWeeks(weeks)} od ${dNum(iso(first.plan_start))} do ${dNum(iso(last.test_end))}, a nie ${F.int(n * H)}: kolejne plany dzieli ${CFG.fold_step} tygodni. Wyniki testów nie są więc od siebie niezależne; zakres między testami pokazuje rozrzut, a nie przedział ufności.`,
+      `<b>The tests overlap.</b> The ${n} tested years cover ${nWeeks(weeks)} from ${dNum(iso(first.plan_start))} to ${dNum(iso(last.test_end))}, not ${F.int(n * H)}: successive plans are ${CFG.fold_step} weeks apart. So the test results are not independent of one another; the range between the tests shows spread, not a confidence interval.`)
+    : L(`${n} testowanych lat obejmuje ${nWeeks(weeks)} od ${dNum(iso(first.plan_start))} do ${dNum(iso(last.test_end))} i nie nachodzi na siebie.`, `The ${n} tested years cover ${nWeeks(weeks)} from ${dNum(iso(first.plan_start))} to ${dNum(iso(last.test_end))} and do not overlap.`);
+};
+/* How the make-up of the plan line was settled: on the older tests; the later ones show what the choice is worth. */
+const choiceText = () => {
+  const ch = LINES.choice, folds = MODEL.folds, n = folds.length;
+  if (!ch || !ch.folds || ch.folds >= n) return null;
+  const start = k => dNum(iso(folds[k].plan_start)), later = n - ch.folds;
+  const apart = folds[n - 1].origin >= folds[ch.folds - 1].origin + H;  // the last test shares no week with the tests of the choice
+  const chosen = ch.folds === 1
+    ? L(`najstarszym teście (plan od ${start(0)})`, `the oldest test (plan from ${start(0)})`)
+    : L(`${ch.folds} najstarszych testach (plany od ${start(0)} do ${start(ch.folds - 1)})`, `the ${ch.folds} oldest tests (plans from ${start(0)} to ${start(ch.folds - 1)})`);
+  const rest = later === 1
+    ? L("W późniejszym teście, który nie brał udziału w wyborze", "In the later test, which took no part in the choice")
+    : L(`W ${later} późniejszych testach, które nie brały udziału w wyborze`, `In the ${later} later tests, which took no part in the choice`);
+  const tail = later === 1 ? "" : apart
+    ? L(` Testowane lata nachodzą na siebie, więc część późniejszych testów dzieli tygodnie z testami wyboru. Ostatni test (plan od ${start(n - 1)}) nie ma z nimi żadnego wspólnego tygodnia: tam R² ${r2Moved(ch.before.last, ch.after.last)}.`,
+      ` Tested years overlap, so some of the later tests share weeks with the tests of the choice. The last test (plan from ${start(n - 1)}) shares no week with them: there R² ${r2Moved(ch.before.last, ch.after.last)}.`)
+    : L(` W ostatnim teście (plan od ${start(n - 1)}) R² ${r2Moved(ch.before.last, ch.after.last)}.`, ` In the last test (plan from ${start(n - 1)}) R² ${r2Moved(ch.before.last, ch.after.last)}.`);
+  return para(L(`<b>Jak wybrano skład linii.</b> To, że linię planu tworzą trzy prognozy, a nie dwie (model i kopia), rozstrzygnięto na ${chosen}: R² tygodni sklepu ${r2Moved(ch.before.chosen, ch.after.chosen)}. ${rest}, R² ${r2Moved(ch.before.confirmed, ch.after.confirmed)}.${tail}`,
+    `<b>How the make-up of the line was chosen.</b> That the plan line is made of three forecasts and not two (the model and the copy) was settled on ${chosen}: the R² of the store's weeks ${r2Moved(ch.before.chosen, ch.after.chosen)}. ${rest}, R² ${r2Moved(ch.before.confirmed, ch.after.confirmed)}.${tail}`));
+};
+/* How far season and calendar can explain the store's weeks at all, and what is left. */
+const limitText = () => {
+  const hd = LINES.hindsight, res = SHAPE.residual;
+  if (!hd || hd.r2 == null) return null;
+  const a1 = res && res.autocorrelation["1"], a52 = res && res.autocorrelation[String(H)];
+  const left = res && a1 != null && a52 != null
+    ? L(` Po odjęciu sezonu i kalendarza (dopasowanie do ${F.int(res.weeks)} tygodni: R² ${F.pct(res.r2, 1)}) odchylenie tygodnia jest skorelowane z poprzednim tygodniem na poziomie ${F.dec(a1, 2)}, a z tym samym tygodniem rok wcześniej na poziomie ${F.dec(a52, 2)}.${Math.abs(a52) < 0.1 ? " Odchyleń, które nie wracają po roku, nie da się przewidzieć rok naprzód." : ""}`,
+      ` With season and calendar taken out (the fit to ${F.int(res.weeks)} weeks: R² ${F.pct(res.r2, 1)}), the deviation of a week correlates with the previous week at ${F.dec(a1, 2)} and with the same week a year earlier at ${F.dec(a52, 2)}.${Math.abs(a52) < 0.1 ? " Deviations that do not come back after a year cannot be predicted a year ahead." : ""}`)
+    : "";
+  return para(L(`<b>Granica.</b> Linia sezonu ze współczynnikami oszacowanymi na całym okresie, razem z testowanym rokiem, daje R² ${F.pct(hd.r2, 1)} przy błędzie ${F.pct(hd.mape, 2)}. To nie jest prognoza: pokazuje, ile sezon i kalendarz wyjaśniłyby w tygodniach sklepu przy pełnej wiedzy.${left}`,
+    `<b>The limit.</b> The season line with coefficients estimated on the whole period, the tested year included, gives an R² of ${F.pct(hd.r2, 1)} at an error of ${F.pct(hd.mape, 2)}. It is not a forecast: it shows how much season and calendar would explain in the store's weeks with full knowledge.${left}`));
+};
+
 /* What the plan's model is, read from the results: nothing here is typed in by hand. */
 const modelFacts = () => facts([
   [L("Algorytm", "Algorithm"), L("Drzewa wzmacniane gradientowo", "Gradient-boosted trees"), L("drzewa decyzyjne budowane po kolei, każde poprawia błąd poprzednich", "decision trees built one after another, each correcting the error of those before it")],
@@ -248,13 +317,15 @@ const EQS = {
   },
   line: {
     title: () => L("Linia planu działu", "The plan line of a department"),
-    say: () => L("Zeszły rok przeniesiony na nowy kalendarz i przeskalowany do rocznej sumy z modelu, uśredniony z tygodniową krzywą modelu. Kopia obejmuje produkty z pełnym rokiem historii; młodsze wchodzą do linii z krzywą modelu.",
-      "Last year moved to the new calendar and scaled to the model's yearly total, averaged with the model's weekly curve. The copy covers the products with a full year of history; younger ones enter the line with the model's curve."),
-    rows: () => ["G_{d,t} = \\sum_{i \\in d} \\hat{y}_{i,t}", `C_{d,t} = S_{d,t-${H}} \\kappa_{d,t} \\cdot \\frac{\\sum_{u} G_{d,u}}{\\sum_{u} S_{d,u-${H}} \\kappa_{d,u}}`, "P_{d,t} = (1 - w) G_{d,t} + w C_{d,t}"],
+    say: () => L("Średnia trzech prognoz tygodni roku planu, każda z tą samą roczną sumą z modelu: krzywa modelu, zeszły rok przeniesiony na nowy kalendarz i linia sezonu, czyli prognoza samej regresji sezonu i kalendarza. Kopia obejmuje produkty z pełnym rokiem historii; młodsze wchodzą do niej z krzywą modelu.",
+      "The average of three forecasts of the weeks of the plan year, each with the model's yearly total: the model's curve, last year moved to the new calendar, and the season line, the forecast of the regression on season and calendar alone. The copy covers the products with a full year of history; younger ones enter it with the model's curve."),
+    rows: () => ["G_{d,t} = \\sum_{i \\in d} \\hat{y}_{i,t}", `C_{d,t} = S_{d,t-${H}} \\kappa_{d,t} \\cdot \\frac{\\sum_{u} G_{d,u}}{\\sum_{u} S_{d,u-${H}} \\kappa_{d,u}}`,
+      "R_{d,t} = \\exp( s(\\tau_t) + c_t \\cdot \\beta ) \\cdot \\frac{\\sum_{u} G_{d,u}}{\\sum_{u} \\exp( s(\\tau_u) + c_u \\cdot \\beta )}", "P_{d,t} = \\frac{1}{3} ( G_{d,t} + C_{d,t} + R_{d,t} )"],
     where: () => [
       ["G_{d,t}", L(`krzywa modelu: suma prognoz produktów działu w tygodniu ${v("t")} roku planu`, `the model's curve: the sum of the forecasts of the department's products in week ${v("t")} of the plan year`)],
       ["C_{d,t}", L(`kopia zeszłego roku na nowym kalendarzu; sumy biegną po ${H} tygodniach ${v("u")} roku planu`, `the copy of last year on the new calendar; the sums run over the ${H} weeks ${v("u")} of the plan year`)],
-      ["w", L(`waga kopii: ${F.dec(SHAPE.weight, 1)}, tyle samo co model; nie jest dobierana na testach`, `the weight of the copy: ${F.dec(SHAPE.weight, 1)}, the same as the model's; it is not tuned on the tests`)],
+      ["R_{d,t}", L(`linia sezonu: krzywa sezonu i kalendarz tygodnia ${v("t")} z regresji działu, rozłożone tak, by rok sumował się do rocznej sumy z modelu`, `the season line: the season curve and the calendar of week ${v("t")} from the department's regression, laid out so that the year adds up to the model's yearly total`)],
+      ["P_{d,t}", L(`linia planu: ${SHAPE.members.length} prognozy z równymi wagami; wagi nie są dobierane. Dział bez pełnego roku historii albo bez regresji dostaje średnią z tych prognoz, które ma`, `the plan line: ${SHAPE.members.length} forecasts with equal weights; the weights are not fitted. A department without a full year of history or without a regression gets the average of the forecasts it has`)],
     ],
   },
   products: {
@@ -307,10 +378,18 @@ const GLOSSARY = {
     rows: () => ["R^2 = 1 - \\frac{\\sum ( y - \\hat{y} )^2}{\\sum ( y - \\bar{y} )^2}"],
     say: () => L("Jaka część różnic w sprzedaży została przewidziana. 100% to prognoza bez błędu, 0% to prognoza nie lepsza niż wstawienie wszędzie średniej.",
       "The share of the differences in sales that was predicted. 100% is a forecast without error; 0% is no better than putting the mean everywhere."),
-    here: () => L(`Roczna ilość na produkt: uczenie ${F.pct(YEAR.train_all.r2, 1)}, test ${F.pct(YEAR.test.r2, 1)}. Tygodniowa sprzedaż sklepu, dopasowanie w całej przeszłości: ${F.pct(FIT.r2, 1)}.`,
-      `Yearly quantity per product: training ${F.pct(YEAR.train_all.r2, 1)}, test ${F.pct(YEAR.test.r2, 1)}. Weekly store sales, the fit over the whole past: ${F.pct(FIT.r2, 1)}.`),
-    note: () => L(`R² zależy od tego, ile jest do wyjaśnienia. Produkty różnią się roczną sprzedażą nawet tysiąckrotnie; tygodnie jednego roku odbiegają od swojej średniej przeciętnie tylko o ${F.pct(ACC.test.spread, 1)}. Dlatego dla tygodni sklepu rok naprzód miarą jest błąd procentowy (${F.pct(ACC.test.mape, 1)}); R² wynosi tam ${F.pct(ACC.test.r2)}.`,
-      `R² depends on how much there is to explain. Products differ in yearly sales by factors of up to thousands; the weeks of one year lie only ${F.pct(ACC.test.spread, 1)} from their own mean on average. So for the store's weeks a year ahead the measure is the percentage error (${F.pct(ACC.test.mape, 1)}); R² is ${F.pct(ACC.test.r2)} there.`),
+    here: () => L(`Roczna ilość na produkt: uczenie ${F.pct(YEAR.train_all.r2, 1)}, test ${F.pct(YEAR.test.r2, 1)}. Miesięczna ilość na produkt: uczenie ${F.pct(MONTHLY.train_all.r2, 1)}, test ${F.pct(MONTHLY.test.r2, 1)}. Tygodniowa sprzedaż sklepu: dopasowanie w całej przeszłości ${F.pct(FIT.r2, 1)}, rok naprzód w teście ${F.pct(ACC.test.r2, 1)}.`,
+      `Yearly quantity per product: training ${F.pct(YEAR.train_all.r2, 1)}, test ${F.pct(YEAR.test.r2, 1)}. Monthly quantity per product: training ${F.pct(MONTHLY.train_all.r2, 1)}, test ${F.pct(MONTHLY.test.r2, 1)}. Weekly store sales: the fit over the whole past ${F.pct(FIT.r2, 1)}, a year ahead in the test ${F.pct(ACC.test.r2, 1)}.`),
+    note: () => L(`R² zależy od tego, ile jest do wyjaśnienia. Produkty różnią się roczną sprzedażą nawet tysiąckrotnie; tygodnie jednego roku odbiegają od swojej średniej przeciętnie tylko o ${F.pct(ACC.test.spread, 1)}, więc ten sam błąd (${F.pct(ACC.test.mape, 1)} tygodnia) daje tam niższe R². Linia sezonu i kalendarza dopasowana do całego okresu, razem z testowanym rokiem, daje ${F.pct(LINES.hindsight.r2, 1)}: to granica dla prognozy tygodni sklepu opartej na sezonie i kalendarzu.`,
+      `R² depends on how much there is to explain. Products differ in yearly sales by factors of up to thousands; the weeks of one year lie only ${F.pct(ACC.test.spread, 1)} from their own mean on average, so the same error (${F.pct(ACC.test.mape, 1)} of a week) gives a lower R² there. The line of season and calendar fitted to the whole period, the tested year included, gives ${F.pct(LINES.hindsight.r2, 1)}: that is the limit for a forecast of the store's weeks built on season and calendar.`),
+  },
+  r2base: {
+    name: () => L("R² względem zamawiania jak rok temu", "R² against ordering as last year"),
+    rows: () => ["R^2_{B} = 1 - \\frac{\\sum ( y - \\hat{y} )^2}{\\sum ( y - B )^2}"],
+    say: () => L(`Jaka część błędu zamawiania jak rok temu znika po przejściu na plan. Zwykłe R² porównuje prognozę ze średnią; to porównuje ją z ilością z zeszłego roku (${v("B")}), czyli z tym, co kupiec zamówiłby bez modelu. Zero oznacza plan nie lepszy niż zeszły rok, wartość ujemna gorszy.`,
+      `The share of the error of ordering as last year that disappears with the plan. The ordinary R² compares a forecast with the mean; this one compares it with last year's quantity (${v("B")}), that is with what a buyer would order without a model. Zero means a plan no better than last year, a negative value a worse one.`),
+    here: () => L(`Test, produkty z pełnym rokiem historii. Roczna ilość na produkt: ${F.pct(YEAR.comparable.r2_against_last_year, 1)}. Miesięczna ilość na produkt: ${F.pct(MONTHLY.comparable.r2_against_last_year, 1)}.`,
+      `The test, products with a full year of history. Yearly quantity per product: ${F.pct(YEAR.comparable.r2_against_last_year, 1)}. Monthly quantity per product: ${F.pct(MONTHLY.comparable.r2_against_last_year, 1)}.`),
   },
   wape: {
     name: () => L("Błąd ważony (WAPE)", "Weighted error (WAPE)"),
@@ -388,8 +467,10 @@ const INFO = {
           `<b>R² ${F.pct(YEAR.test.r2)} in the test.</b> Products differ in yearly sales; the plan predicts ${F.pct(YEAR.test.r2)} of those differences. 100% would be a forecast without error. Ordering the same as last year gives ${F.pct(YEAR.comparable.last_year_r2)}.`),
         L(`<b>R² ${F.pct(YEAR.train_all.r2)} w uczeniu.</b> Model, z którego pochodzi plan, uczył się na całej przeszłości: ${nWeeks(T)}. Tak trafia w lata, które już widział. Wynik w teście jest ważniejszy: tak model zachowa się w roku, którego nie zna.`,
           `<b>R² ${F.pct(YEAR.train_all.r2)} in training.</b> The model the plan comes from learned from the whole past: ${nWeeks(T)}. This is how it does on years it has already seen. The test figure matters more: that is how the model behaves in a year it does not know.`),
-        L(`<b>Błąd tygodnia ${F.pct(STORE.accuracy.test.mape, 1)}.</b> W typowym tygodniu sprzedaż całego sklepu różniła się od prognozy sprzed roku o ${F.pct(STORE.accuracy.test.mape, 1)}.`,
-          `<b>Weekly error ${F.pct(STORE.accuracy.test.mape, 1)}.</b> In a typical week the sales of the whole store differed from the forecast made a year earlier by ${F.pct(STORE.accuracy.test.mape, 1)}.`),
+        L(`<b>Miesiąc: R² ${F.pct(MONTHLY.test.r2)} w teście.</b> Tyle różnic w miesięcznej sprzedaży produktów przewiduje plan rozłożony na miesiące, z którego powstaje lista zakupów; w uczeniu ${F.pct(MONTHLY.train_all.r2)}. Sprzedaż z tych samych miesięcy rok wcześniej daje ${F.pct(MONTHLY.comparable.last_year_r2)}.`,
+          `<b>Month: R² ${F.pct(MONTHLY.test.r2)} in the test.</b> This is the share of the differences in the monthly sales of products predicted by the plan laid out over months, from which the purchase list is made; in training ${F.pct(MONTHLY.train_all.r2)}. The sales of the same months a year earlier give ${F.pct(MONTHLY.comparable.last_year_r2)}.`),
+        L(`<b>Błąd tygodnia ${F.pct(STORE.accuracy.test.mape, 1)}.</b> W typowym tygodniu sprzedaż całego sklepu różniła się od prognozy sprzed roku o ${F.pct(STORE.accuracy.test.mape, 1)}. Z różnic między tygodniami jednego roku plan przewidział ${F.pct(STORE.accuracy.test.r2)} (R² tygodni sklepu).`,
+          `<b>Weekly error ${F.pct(STORE.accuracy.test.mape, 1)}.</b> In a typical week the sales of the whole store differed from the forecast made a year earlier by ${F.pct(STORE.accuracy.test.mape, 1)}. Of the differences between the weeks of one year the plan predicted ${F.pct(STORE.accuracy.test.r2)} (R² of the store's weeks).`),
         L(`<b>Błąd roku ${F.pct(STORE.accuracy.test.year_error, 1)}.</b> O tyle roczna sprzedaż sklepu różniła się średnio od prognozy.`,
           `<b>Yearly error ${F.pct(STORE.accuracy.test.year_error, 1)}.</b> The yearly sales of the store differed from the forecast by this much on average.`),
       ]),
@@ -406,7 +487,7 @@ const INFO = {
         L(`<b>Cienka niebieska linia</b> w przeszłości to model: jego prognoza na następny tydzień w danych, z których się uczył. Im bliżej ciemnej linii, tym lepiej model nauczył się rytmu sklepu. Typowa różnica: ${F.pct(STORE.fit.mape, 1)} tygodniowej sprzedaży.`,
           `<b>The thin blue line</b> in the past is the model: its forecast for the next week in the data it learned from. The closer it runs to the dark line, the better the model has learned the rhythm of the store. The typical gap: ${F.pct(STORE.fit.mape, 1)} of weekly sales.`),
         L(`<b>Niebieskie pole</b> to przyszłość: ${nWeeks(H)} planu, od ${PERIOD.planStart()} do ${PERIOD.planEnd()}. Tych tygodni nie ma w danych.`, `<b>The blue field</b> is the future: ${nWeeks(H)} of the plan, from ${PERIOD.planStart()} to ${PERIOD.planEnd()}. These weeks are not in the data.`),
-        L("<b>Niebieska linia</b> to plan. Powstaje z tygodni zeszłego roku przeniesionych na nowy kalendarz, uśrednionych z prognozą modelu.", "<b>The blue line</b> is the plan. It is built from last year's weeks moved to the new calendar and averaged with the model's forecast."),
+        L("<b>Niebieska linia</b> to plan: średnia trzech prognoz tygodni. Są to tygodnie zeszłego roku przeniesione na nowy kalendarz, typowy rok sklepu i prognoza modelu.", "<b>The blue line</b> is the plan: the average of three forecasts of the weeks. They are last year's weeks moved to the new calendar, the store's typical year and the model's forecast."),
         L("<b>Jasny pas</b> pokazuje niepewność: w testach 8 z 10 tygodni mieściło się w takim pasie.", "<b>The light band</b> shows the uncertainty: in the tests 8 weeks in 10 fell inside such a band."),
       ]),
       para(L("Najedź na wykres, żeby zobaczyć dowolny tydzień: sprzedaż i model albo plan, święta i zmianę względem zeszłego roku.", "Move over the chart to see any week: sales and the model, or the plan, holidays and the change against last year.")),
@@ -442,12 +523,14 @@ const INFO = {
   future: () => openDrawer({
     kind: "i", title: L("Skąd wiadomo, jak będzie wyglądał przyszły rok", "How next year's shape is known"), sub: PERIOD.plan(),
     body: () => [
-      para(L("Sklep ma swój rytm: te same tygodnie roku wyglądają podobnie. Dlatego punktem wyjścia jest zeszły rok, tydzień po tygodniu.", "A store has its rhythm: the same weeks of the year look alike. So the starting point is last year, week by week.")),
+      para(L("Sklep ma swój rytm: te same tygodnie roku wyglądają podobnie. Plan tygodni łączy trzy spojrzenia na ten rytm i bierze z nich średnią.", "A store has its rhythm: the same weeks of the year look alike. The weekly plan joins three views of that rhythm and takes their average.")),
       dots([
-        L("<b>Nowy kalendarz.</b> Święta i dni wypłat SNAP wypadają w innych tygodniach niż rok temu. Plan przesuwa sprzedaż razem z nimi.", "<b>The new calendar.</b> Holidays and SNAP benefit days fall in other weeks than a year ago. The plan moves sales with them."),
-        L("<b>Poziom z modelu.</b> Ile sprzeda się w całym roku, mówi model: uwzględnia trend każdego produktu, ceny i sezon.", "<b>The level from the model.</b> How much sells in the whole year comes from the model: it accounts for each product's trend, prices and season."),
-        L("<b>Średnia z modelem.</b> Zeszły rok zawiera też przypadek. Uśrednienie z gładką prognozą modelu usuwa połowę tego przypadku.", "<b>The average with the model.</b> Last year also holds chance. Averaging with the model's smooth forecast removes half of it."),
+        L("<b>Zeszły rok na nowym kalendarzu.</b> Tygodnie zeszłego roku, przesunięte razem ze świętami i dniami wypłat SNAP, które wypadają teraz w innych tygodniach.", "<b>Last year on the new calendar.</b> Last year's weeks, moved together with the holidays and SNAP benefit days, which now fall in other weeks."),
+        L("<b>Typowy rok.</b> Jak sprzedaż układała się o tej porze roku i przy tych samych świętach we wszystkich latach danych, nie tylko w ostatnim. Jednorazowy skok z zeszłego roku tu się nie powtarza.", "<b>The typical year.</b> How sales ran at this time of year and around the same holidays in all the years of the data, not only the last one. A one-off jump of last year is not repeated here."),
+        L("<b>Prognoza modelu.</b> Tydzień po tygodniu, z trendem każdego produktu, cenami i sezonem.", "<b>The model's forecast.</b> Week by week, with each product's trend, prices and season."),
+        L("<b>Poziom z modelu.</b> Ile sprzeda się w całym roku, mówi model. Trzy spojrzenia decydują tylko o tym, jak ta ilość rozkłada się na tygodnie.", "<b>The level from the model.</b> How much sells in the whole year comes from the model. The three views only decide how that quantity is spread over the weeks."),
       ]),
+      lineErrorsText(),
       para(L("Trójkąty pod wykresem pokazują tygodnie, w których nowy kalendarz zmienia plan o 1% lub więcej. Kropki to tygodnie ze świętem lub wydarzeniem.", "The triangles under the chart mark the weeks in which the new calendar moves the plan by 1% or more. The dots are weeks with a holiday or an event.")),
     ],
   }),
@@ -576,7 +659,16 @@ const METHOD = {
           L(`Rok wcześniej razem: ${F.units(last)}. W tym ${F.units(fresh)} nowych produktów, które były w sprzedaży krócej niż rok; porównanie roczne w aplikacji liczy tylko produkty z pełnym rokiem (${F.units(last - fresh)}).`,
             `A year earlier together: ${F.units(last)}. This includes ${F.units(fresh)} of new products that were on sale for less than a year; the yearly comparison in the app counts only products with a full year (${F.units(last - fresh)}).`),
         ]),
-        ...refs("retail"),
+        head3(L("Trafność miesięcy w testach", "Accuracy of the months in the tests")),
+        dots([
+          L(`R² ilości na produkt i miesiąc: uczenie ${F.pct(MONTHLY.train_all.r2, 1)}, test ${F.pct(MONTHLY.test.r2, 1)} (${F.int(MONTHLY.test.n)} par produkt-miesiąc w ${R.model.folds.length} testach).`,
+            `R² of the quantity per product and month: training ${F.pct(MONTHLY.train_all.r2, 1)}, test ${F.pct(MONTHLY.test.r2, 1)} (${F.int(MONTHLY.test.n)} product-months in ${R.model.folds.length} tests).`),
+          L(`Produkty z pełnym rokiem historii: plan ${F.pct(MONTHLY.comparable.model_r2, 1)}, sprzedaż z tych samych miesięcy rok wcześniej ${F.pct(MONTHLY.comparable.last_year_r2, 1)}. ${againstText(MONTHLY.comparable.r2_against_last_year)}`,
+            `Products with a full year of history: the plan ${F.pct(MONTHLY.comparable.model_r2, 1)}, the sales of the same months a year earlier ${F.pct(MONTHLY.comparable.last_year_r2, 1)}. ${againstText(MONTHLY.comparable.r2_against_last_year)}`),
+          L(`Suma miesiąca całego sklepu różniła się od prognozy średnio o ${F.pct(MONTHLY.store.mape, 1)}.`, `The monthly total of the whole store differed from the forecast by ${F.pct(MONTHLY.store.mape, 1)} on average.`),
+          L("Test dotyczy prognozy tygodniowej rozłożonej na miesiące według dni, przed zaokrągleniem do pełnych sztuk.", "The test covers the weekly forecast laid out over months by days, before rounding to whole units."),
+        ]),
+        ...refs("retail", "oos"),
       ];
     },
   }),
@@ -592,9 +684,11 @@ const METHOD = {
         L("Widełki 80% produktu: prognoza × kwantyle 10% i 90% ilorazu sprzedaż / prognoza w jego grupie wielkości.", "A product's 80% range: forecast × the 10% and 90% quantiles of the ratio sales / forecast in its size group."),
       ]),
       ...equations("products", "plan"),
+      para(L("<b>Plan to oczekiwana sprzedaż, a nie poziom zapasu.</b> Teoria zapasów dodaje do oczekiwanej sprzedaży zapas bezpieczeństwa, dobrany do kosztu braku towaru i kosztu nadmiaru. Dane sklepu nie zawierają kosztów, czasów dostaw ani stanów magazynu, więc plan kończy się na oczekiwanej sprzedaży, a widełki 80% pokazują, ile może być potrzebne.",
+        "<b>The plan is expected sales, not a stock level.</b> Inventory theory adds a safety stock to expected sales, sized by the cost of running out and the cost of excess. The store's data hold no costs, lead times or stock levels, so the plan ends at expected sales, and the 80% range shows how much may be needed.")),
       head3(L("Rozrzut popytu w testach", "The spread of demand in the tests")),
       bandTable(),
-      ...refs("retail", "kolassa"),
+      ...refs("retail", "kolassa", "silver"),
     ],
   }),
   margin: () => openDrawer({
@@ -616,19 +710,34 @@ const METHOD = {
         `<b>Training.</b> The final model learned from all ${F.int(T)} weeks. It plans a year ahead from ${YEAR.train_all.origins} start days, ${CFG.fold_step} weeks apart across the whole past. The last ${R.model.folds.length} of them are the test days: there one sees how much the model loses on a year it did not know.`)),
       para(L("<b>Dopasowanie.</b> Model końcowy przewiduje następny tydzień w danych, z których się uczył. To linia modelu na wykresach przeszłości.",
         "<b>Fit.</b> The final model predicts the next week in the data it learned from. This is the model's line on the charts of the past.")),
-      glossary("r2", "wape", "mape", "year"),
+      glossary("r2", "r2base", "wape", "mape", "year"),
       head3(L("Roczna ilość na produkt, plan po planie", "Yearly quantity per product, plan by plan")),
       simpleTable([L("Plan od", "Plan from"), L("Produkty", "Products"), L("R² uczenie", "R² training"), L("R² test", "R² test"), L("Błąd test", "Error test")], [
         ...YEAR.early.map((f, k) => [dNum(iso(MODEL.early[k].plan_start)), F.int(f.n), F.pct(f.train_r2, 1), DASH, DASH]),
         ...YEAR.folds.map((f, k) => [dNum(iso(MODEL.folds[k].plan_start)), F.int(f.n), F.pct(f.train_r2, 1), F.pct(f.r2, 1), F.pct(f.wape, 1)])]),
       para(L(`Testy obejmują ostatnie ${R.model.folds.length} dni startu; dla wcześniejszych jest tylko uczenie. Razem: uczenie ${F.pct(YEAR.train_all.r2, 1)} (${F.int(YEAR.train_all.n)} par produkt-rok), test ${F.pct(YEAR.test.r2, 1)} (${F.int(YEAR.test.n)} par). Na samych latach testu uczenie daje ${F.pct(YEAR.train.r2, 1)}.`,
         `The tests cover the last ${R.model.folds.length} start days; the earlier ones have training only. In all: training ${F.pct(YEAR.train_all.r2, 1)} (${F.int(YEAR.train_all.n)} product-years), test ${F.pct(YEAR.test.r2, 1)} (${F.int(YEAR.test.n)} product-years). On the test years alone, training gives ${F.pct(YEAR.train.r2, 1)}.`)),
+      para(L(`<b>Wobec zamawiania jak rok temu.</b> Dla ${F.int(YEAR.comparable.n)} par produkt-rok z pełnym rokiem historii R² planu w teście wynosi ${F.pct(YEAR.comparable.model_r2, 1)}, a zamówienia jak rok temu ${F.pct(YEAR.comparable.last_year_r2, 1)}. ${againstText(YEAR.comparable.r2_against_last_year)}`,
+        `<b>Against ordering as last year.</b> For the ${F.int(YEAR.comparable.n)} product-years with a full year of history the R² of the plan in the test is ${F.pct(YEAR.comparable.model_r2, 1)}, and that of ordering as last year ${F.pct(YEAR.comparable.last_year_r2, 1)}. ${againstText(YEAR.comparable.r2_against_last_year)}`)),
+      head3(L("Miesięczna ilość na produkt", "Monthly quantity per product")),
+      h("div", { id: "monthAccuracy" }, simpleTable([L("Prognoza", "Forecast"), "R²", L("Błąd ważony", "Weighted error")], [
+        [L("uczenie: cała przeszłość", "training: the whole past"), F.pct(MONTHLY.train_all.r2, 1), F.pct(MONTHLY.train_all.wape, 1)],
+        [L("uczenie: lata testu", "training: the test years"), F.pct(MONTHLY.train.r2, 1), F.pct(MONTHLY.train.wape, 1)],
+        [L("test", "test"), F.pct(MONTHLY.test.r2, 1), F.pct(MONTHLY.test.wape, 1)],
+        [L("test, produkty z pełnym rokiem historii", "test, products with a full year of history"), F.pct(MONTHLY.comparable.model_r2, 1), F.pct(MONTHLY.comparable.model_wape, 1)],
+        [L("te same produkty: te same miesiące rok wcześniej", "the same products: the same months a year earlier"), F.pct(MONTHLY.comparable.last_year_r2, 1), F.pct(MONTHLY.comparable.last_year_wape, 1)],
+      ])),
+      para(L(`Miesiąc kalendarzowy; tydzień na granicy miesięcy liczy się według liczby dni, tak jak w liście zakupów. W teście jest ${F.int(MONTHLY.test.n)} par produkt-miesiąc, w uczeniu ${F.int(MONTHLY.train_all.n)}. ${againstText(MONTHLY.comparable.r2_against_last_year)} Suma miesiąca całego sklepu różniła się od prognozy średnio o ${F.pct(MONTHLY.store.mape, 1)}${MONTHLY.store.mape_range ? ` (w pojedynczych testach od ${F.pct(MONTHLY.store.mape_range[0], 1)} do ${F.pct(MONTHLY.store.mape_range[1], 1)})` : ""}.`,
+        `A calendar month; a week on the border of two months counts by its days, as in the purchase list. The test holds ${F.int(MONTHLY.test.n)} product-months, training ${F.int(MONTHLY.train_all.n)}. ${againstText(MONTHLY.comparable.r2_against_last_year)} The monthly total of the whole store differed from the forecast by ${F.pct(MONTHLY.store.mape, 1)} on average${MONTHLY.store.mape_range ? ` (${F.pct(MONTHLY.store.mape_range[0], 1)} to ${F.pct(MONTHLY.store.mape_range[1], 1)} in single tests)` : ""}.`)),
       head3(L("Sklep i działy: średni błąd tygodnia", "Store and departments: mean weekly error")),
       simpleTable([L("Zakres", "Scope"), L("Dopasowanie", "Fit"), L("Uczenie", "Training"), L("Test", "Test"), L("Błąd roku: test", "Yearly error: test")],
         ["store", ...DEPTS].map(k => { const a = R.scopes[k].accuracy; return [scopeName(k), F.pct(R.scopes[k].fit.mape, 1), F.pct(a.train_all.mape, 1), F.pct(a.test.mape, 1), F.pct(a.test.year_error, 1)]; })),
       para(L("Dopasowanie: tydzień naprzód w całej przeszłości. Uczenie i test: rok naprzód. Uczenie obejmuje też pierwsze lata, gdy historia była krótka, więc w pojedynczym dziale bywa wyższe niż test z ostatnich lat.",
         "Fit: one week ahead over the whole past. Training and test: a year ahead. Training also covers the first years, when the history was short, so in a single department it can be higher than the test of the last years.")),
-      ...refs("tashman", "cv", "measures", "fpp"),
+      para(L(`<b>R² tygodni sklepu rok naprzód:</b> uczenie ${F.pct(ACC.train_all.r2, 1)} (na samych latach testu ${F.pct(ACC.train.r2, 1)}), test ${F.pct(ACC.test.r2, 1)}${ACC.test.r2_range ? ` (w pojedynczych testach od ${F.pct(ACC.test.r2_range[0], 1)} do ${F.pct(ACC.test.r2_range[1], 1)})` : ""}. ${deptR2Text()}`,
+        `<b>R² of the store's weeks a year ahead:</b> training ${F.pct(ACC.train_all.r2, 1)} (on the test years alone ${F.pct(ACC.train.r2, 1)}), test ${F.pct(ACC.test.r2, 1)}${ACC.test.r2_range ? ` (${F.pct(ACC.test.r2_range[0], 1)} to ${F.pct(ACC.test.r2_range[1], 1)} in single tests)` : ""}. ${deptR2Text()}`)),
+      para(overlapText()),
+      ...refs("tashman", "cv", "measures", "fpp", "oos"),
     ],
   }),
   training: () => openDrawer({
@@ -648,34 +757,43 @@ const METHOD = {
     ],
   }),
   shape: () => openDrawer({
-    kind: "q", title: L("Jak powstaje linia przyszłości", "How the line of the future is built"), sub: L("Zeszły rok na nowym kalendarzu, uśredniony z modelem", "Last year on the new calendar, averaged with the model"),
+    kind: "q", title: L("Jak powstaje linia przyszłości", "How the line of the future is built"), sub: L("Trzy prognozy tygodni, uśrednione z równymi wagami", "Three forecasts of the weeks, averaged with equal weights"),
     body: () => {
-      const c = R.model.shape.comparison;
+      const c = LINES, row = (name, key) => [name, F.pct(c[key].mape, 2), F.pct(c[key].r2, 1)];
       return [
         dots([
-          L(`<b>Efekty kalendarza.</b> Dla każdego działu regresja tygodniowej sprzedaży (logarytm, względem średniej z 52 tygodni wokół) na krzywą sezonu, liczbę dni SNAP, dzień zamknięcia, ${R.model.shape.calendar_columns - 2 - 3 * 6} flag świąt i wydarzeń oraz tygodnie wokół 6 największych świąt. Efekty wydarzeń są ściągane ku zeru (regresja grzbietowa, λ = ${F.dec(R.model.shape.ridge, 0)}).`,
-            `<b>Calendar effects.</b> For every department a regression of weekly sales (log, relative to the mean of the 52 weeks around) on the season curve, the number of SNAP days, the closed day, ${R.model.shape.calendar_columns - 2 - 3 * 6} flags of holidays and events, and the weeks around the 6 largest holidays. Event effects are shrunk towards zero (ridge regression, λ = ${F.dec(R.model.shape.ridge, 0)}).`),
+          L(`<b>Efekty kalendarza.</b> Dla każdego działu regresja tygodniowej sprzedaży (logarytm, względem średniej z ${H} tygodni wokół) na krzywą sezonu, liczbę dni SNAP, dzień zamknięcia, ${N_EVENTS} flag świąt i wydarzeń oraz tygodnie wokół ${MAJOR.length} największych świąt. Efekty wydarzeń są ściągane ku zeru (regresja grzbietowa, λ = ${F.dec(SHAPE.ridge, 0)}).`,
+            `<b>Calendar effects.</b> For every department a regression of weekly sales (log, relative to the mean of the ${H} weeks around) on the season curve, the number of SNAP days, the closed day, ${N_EVENTS} flags of holidays and events, and the weeks around the ${MAJOR.length} largest holidays. Event effects are shrunk towards zero (ridge regression, λ = ${F.dec(SHAPE.ridge, 0)}).`),
           L("<b>Zmiana kalendarza.</b> Dla każdego tygodnia planu: efekt jego kalendarza podzielony przez efekt kalendarza tego samego tygodnia rok wcześniej. Równo 1, gdy oba tygodnie mają te same święta, dni SNAP i dni otwarcia.",
             "<b>Calendar change.</b> For every week of the plan: the effect of its calendar divided by the effect of the calendar of the same week a year earlier. Exactly 1 when both weeks have the same holidays, SNAP days and opening days."),
           L("<b>Kopia zeszłego roku.</b> Tygodniowa sprzedaż działu z zeszłego roku × zmiana kalendarza, przeskalowana do rocznej sumy z modelu.", "<b>The copy of last year.</b> Last year's weekly sales of the department × calendar change, scaled to the model's yearly total."),
-          L(`<b>Linia planu.</b> Średnia kopii i tygodniowej prognozy modelu, z równymi wagami (${F.pct(R.model.shape.weight)} i ${F.pct(1 - R.model.shape.weight)}). Równe wagi to standard łączenia prognoz; niczego nie dobieramy na testach.`,
-            `<b>The plan line.</b> The average of the copy and of the model's weekly forecast, with equal weights (${F.pct(R.model.shape.weight)} and ${F.pct(1 - R.model.shape.weight)}). Equal weights are the standard for combining forecasts; nothing is tuned on the tests.`),
+          L(`<b>Linia sezonu.</b> Prognoza tej samej regresji na rok planu: krzywa sezonu (regresja harmoniczna, ${SHAPE.fourier} harmoniczne) i kalendarz każdego tygodnia, rozłożone tak, by rok sumował się do rocznej sumy z modelu. Nie korzysta z pojedynczych tygodni zeszłego roku, więc nie powtarza jego jednorazowych odchyleń. Na wykresie nazywa się „typowy rok”.`,
+            `<b>The season line.</b> The forecast of the same regression for the plan year: the season curve (a harmonic regression, ${SHAPE.fourier} harmonics) and the calendar of every week, laid out so that the year adds up to the model's yearly total. It uses no single week of last year, so it does not repeat last year's one-off deviations. On the chart it is called “typical year”.`),
+          L(`<b>Linia planu.</b> Średnia krzywej modelu, kopii i linii sezonu, z równymi wagami (po 1/${SHAPE.members.length}). Równe wagi to standard łączenia prognoz; żadnej wagi nie dobieramy.`,
+            `<b>The plan line.</b> The average of the model's curve, the copy and the season line, with equal weights (1/${SHAPE.members.length} each). Equal weights are the standard for combining forecasts; no weight is fitted.`),
           L("<b>Produkty.</b> Każdy produkt zachowuje własną krzywą z modelu, pomnożoną tydzień po tygodniu przez linia planu / krzywa modelu swojego działu. Produkty sumują się do linii.",
             "<b>Products.</b> Every product keeps its own curve from the model, multiplied week by week by plan line / model curve of its department. The products add up to the line."),
         ]),
         head3(L("Równania", "Equations")),
         ...equations("calendar", "line", "products"),
         head3(L("Czy to działa: tygodniowa sprzedaż sklepu w testach", "Does it work: weekly store sales in the tests")),
-        simpleTable([L("Linia", "Line"), L("Średni błąd tygodnia", "Mean weekly error")], [
-          [L("sam model", "the model alone"), F.pct(c.model.mape, 2)],
-          [L("kopia zeszłego roku, stary kalendarz", "copy of last year, old calendar"), F.pct(c.copy_plain.mape, 2)],
-          [L("kopia zeszłego roku, nowy kalendarz", "copy of last year, new calendar"), F.pct(c.copy.mape, 2)],
-          [L("linia planu (średnia)", "the plan line (average)"), F.pct(c.plan.mape, 2)],
-        ]),
-        para(L(`W ${F.int(c.moved_weeks.n)} przetestowanych tygodniach, w których kalendarz zmieniał sprzedaż o ponad 1%, błąd kopii spadł po przeniesieniu na nowy kalendarz z ${F.pct(c.moved_weeks.copy_plain, 2)} do ${F.pct(c.moved_weeks.copy, 2)}.`,
-          `In the ${F.int(c.moved_weeks.n)} tested weeks in which the calendar moved sales by more than 1%, the error of the copy fell from ${F.pct(c.moved_weeks.copy_plain, 2)} to ${F.pct(c.moved_weeks.copy, 2)} after the move to the new calendar.`)),
+        h("div", { id: "lines" }, simpleTable([L("Linia", "Line"), L("Średni błąd tygodnia", "Mean weekly error"), "R²"], [
+          row(L("sam model", "the model alone"), "model"),
+          row(L("kopia zeszłego roku, stary kalendarz", "copy of last year, old calendar"), "copy_plain"),
+          row(L("kopia zeszłego roku, nowy kalendarz", "copy of last year, new calendar"), "copy"),
+          row(L("linia sezonu", "the season line"), "season"),
+          row(L("średnia modelu i kopii", "average of the model and the copy"), "pair"),
+          row(L("linia planu: średnia trzech", "the plan line: average of the three"), "plan"),
+          row(L("granica: linia sezonu znająca cały okres", "the limit: the season line knowing the whole period"), "hindsight"),
+        ])),
+        para(L(`Średnie z ${R.model.folds.length} testów rok naprzód. Każda linia ma tę samą roczną sumę z modelu, więc różnią się tylko rozkładem na tygodnie; R² liczone jest w obrębie testowanego roku.`,
+          `Means of the ${R.model.folds.length} tests a year ahead. Every line has the same yearly total from the model, so they differ only in how it is spread over the weeks; R² is computed within the tested year.`)),
+        para(L(`W ${F.int(c.moved_weeks.n)} przetestowanych tygodniach, w których kalendarz zmieniał sprzedaż o ponad 1%, błąd kopii zmienił się po przeniesieniu na nowy kalendarz z ${F.pct(c.moved_weeks.copy_plain, 2)} na ${F.pct(c.moved_weeks.copy, 2)}.`,
+          `In the ${F.int(c.moved_weeks.n)} tested weeks in which the calendar moved sales by more than 1%, the error of the copy went from ${F.pct(c.moved_weeks.copy_plain, 2)} to ${F.pct(c.moved_weeks.copy, 2)} after the move to the new calendar.`)),
+        choiceText(),
+        limitText(),
         para(L("<b>Pas niepewności:</b> plan × kwantyle 10% i 90% ilorazu sprzedaż / prognoza z testów, osobno dla każdego kwartału horyzontu.", "<b>The uncertainty band:</b> plan × the 10% and 90% quantiles of the ratio sales / forecast from the tests, separately for each quarter of the horizon.")),
-        ...refs("combo", "puzzle", "topdown", "ridge"),
+        ...refs("combo", "puzzle", "dhr", "topdown", "ridge"),
       ];
     },
   }),
@@ -965,7 +1083,7 @@ function viewFuture() {
   const plot = h("div", { class: "plot", id: "yearPlot" }), legend = h("div", { class: "legend" });
   const draw = () => {
     fill(legend, ...[legendItem("plan", L("plan", "plan")), legendItem("ghost", L("te same tygodnie rok temu", "the same weeks last year")), legendItem("band", L("8 z 10 tygodni", "8 weeks in 10")),
-      state.parts && legendItem("thin", L("rok temu na nowym kalendarzu", "last year on the new calendar")), state.parts && legendItem("thin2", L("model", "model"))].filter(Boolean));
+      state.parts && legendItem("thin", L("rok temu na nowym kalendarzu", "last year on the new calendar")), state.parts && legendItem("thin2", L("model", "model")), state.parts && legendItem("thin3", L("typowy rok", "typical year"))].filter(Boolean));
     yearChart(plot, state.scope, state.parts);
   };
   requestAnimationFrame(draw);
@@ -975,8 +1093,8 @@ function viewFuture() {
   const top = Math.max(...snap.map(r => r[1]), 0.01);
   return [
     viewHead(L("Przyszłość tydzień po tygodniu", "The future week by week"),
-      L(`Rok ${PERIOD.plan()} to zeszły rok przeniesiony na nowy kalendarz i uśredniony z prognozą modelu. Ile sprzeda się w całym roku, wyznacza model.`,
-        `The year ${PERIOD.plan()} is last year moved to the new calendar and averaged with the model's forecast. How much sells in the whole year is set by the model.`)),
+      L(`Rok ${PERIOD.plan()} tydzień po tygodniu: średnia zeszłego roku na nowym kalendarzu, typowego roku i prognozy modelu. Ile sprzeda się w całym roku, wyznacza model.`,
+        `The year ${PERIOD.plan()} week by week: the average of last year on the new calendar, the typical year and the model's forecast. How much sells in the whole year is set by the model.`)),
     card(L("Rok planu i te same tygodnie rok temu", "The plan year and the same weeks last year"), L("Przerywana linia to zeszły rok. Niebieska to plan.", "The dashed line is last year. The blue line is the plan."),
       h("div", { class: "filters" }, scopeSelect(draw),
         h("button", { class: "btn", id: "parts", "aria-pressed": String(state.parts), onclick: e => { state.parts = !state.parts; e.currentTarget.setAttribute("aria-pressed", String(state.parts)); e.currentTarget.lastChild.textContent = state.parts ? L("Ukryj składniki", "Hide the parts") : L("Pokaż składniki", "Show the parts"); draw(); } },
@@ -1142,11 +1260,13 @@ function viewMethod() {
       jump("how", L("Jak powstaje plan", "How the plan is made")), jump("model", L("Model i równania", "Model and equations")), jump("glossary", L("Słownik miar", "Measures explained")), jump("literature", L("Literatura", "Literature"))),
     h("section", { class: "card", id: "accuracy" },
       h("header", {}, h("div", { class: "t" }, h("h2", { text: L("Sprawdzian na przeszłości", "The back-test") }),
-        h("p", { class: "sub", text: L("Roczna ilość na produkt to decyzja planu; tygodniowa i roczna sprzedaż sklepu pokazują, jak trafia całość.", "The yearly quantity per product is the decision the plan makes; the weekly and yearly sales of the store show how the whole fits.") })),
+        h("p", { class: "sub", text: L("Roczna ilość na produkt to decyzja planu, miesięczna to lista zakupów; tygodniowa i roczna sprzedaż sklepu pokazują, jak trafia całość.", "The yearly quantity per product is the decision the plan makes and the monthly one is the purchase list; the weekly and yearly sales of the store show how the whole fits.") })),
         helpPair(INFO.accuracy, METHOD.accuracy)),
       h("div", { class: "body" }, facts([
         [L("R² rocznej ilości na produkt (test)", "R² of the yearly quantity per product (test)"), F.pct(YEAR.test.r2, 1), L(`uczenie ${F.pct(YEAR.train_all.r2, 1)} · zamawianie jak rok temu ${F.pct(cmp.last_year_r2, 1)}`, `training ${F.pct(YEAR.train_all.r2, 1)} · ordering as last year ${F.pct(cmp.last_year_r2, 1)}`)],
         [L("Błąd rocznej ilości na produkt (test)", "Error of the yearly quantity per product (test)"), F.pct(YEAR.test.wape, 1), L(`uczenie ${F.pct(YEAR.train_all.wape, 1)} · jak rok temu ${F.pct(cmp.last_year_wape, 1)}`, `training ${F.pct(YEAR.train_all.wape, 1)} · as last year ${F.pct(cmp.last_year_wape, 1)}`)],
+        [L("R² miesięcznej ilości na produkt (test)", "R² of the monthly quantity per product (test)"), F.pct(MONTHLY.test.r2, 1), L(`uczenie ${F.pct(MONTHLY.train_all.r2, 1)} · te same miesiące rok temu ${F.pct(MONTHLY.comparable.last_year_r2, 1)}`, `training ${F.pct(MONTHLY.train_all.r2, 1)} · the same months last year ${F.pct(MONTHLY.comparable.last_year_r2, 1)}`)],
+        [L("R² tygodni sklepu (test)", "R² of the store's weeks (test)"), F.pct(acc.test.r2, 1), L(`uczenie ${F.pct(acc.train_all.r2, 1)} · granica sezonu i kalendarza ${F.pct(LINES.hindsight.r2, 1)}`, `training ${F.pct(acc.train_all.r2, 1)} · limit of season and calendar ${F.pct(LINES.hindsight.r2, 1)}`)],
         [L("Błąd tygodnia sklepu (test)", "Weekly error of the store (test)"), F.pct(acc.test.mape, 1), L(`uczenie ${F.pct(acc.train_all.mape, 1)} · testy od ${F.pct(acc.test.mape_range[0], 1)} do ${F.pct(acc.test.mape_range[1], 1)}`, `training ${F.pct(acc.train_all.mape, 1)} · tests from ${F.pct(acc.test.mape_range[0], 1)} to ${F.pct(acc.test.mape_range[1], 1)}`)],
         [L("Błąd rocznej sprzedaży sklepu (test)", "Error of the yearly store sales (test)"), F.pct(acc.test.year_error, 1), L(`uczenie ${F.pct(acc.train_all.year_error, 1)} · testy od ${F.pct(acc.test.year_error_range[0], 1)} do ${F.pct(acc.test.year_error_range[1], 1)}`, `training ${F.pct(acc.train_all.year_error, 1)} · tests from ${F.pct(acc.test.year_error_range[0], 1)} to ${F.pct(acc.test.year_error_range[1], 1)}`)],
       ]))),
@@ -1170,6 +1290,9 @@ function viewMethod() {
             [L("R², produkty z pełnym rokiem historii", "R², products with a full year of history"), dash, F.pct(cmp.model_r2, 1), F.pct(cmp.last_year_r2, 1)],
             [L("Błąd ważony, roczna ilość na produkt", "Weighted error, yearly quantity per product"), F.pct(YEAR.train_all.wape, 1), F.pct(YEAR.test.wape, 1), dash],
             [L("Błąd ważony, produkty z pełnym rokiem", "Weighted error, products with a full year"), dash, F.pct(cmp.model_wape, 1), F.pct(cmp.last_year_wape, 1)],
+            [L("R², miesięczna ilość na produkt", "R², monthly quantity per product"), F.pct(MONTHLY.train_all.r2, 1), F.pct(MONTHLY.test.r2, 1), dash],
+            [L("R², miesiące, produkty z pełnym rokiem historii", "R², months, products with a full year of history"), dash, F.pct(MONTHLY.comparable.model_r2, 1), F.pct(MONTHLY.comparable.last_year_r2, 1)],
+            [L("R², tygodnie sklepu w obrębie roku", "R², the store's weeks within a year"), F.pct(acc.train_all.r2, 1), F.pct(acc.test.r2, 1), dash],
             [L("Średni błąd tygodnia sklepu", "Mean weekly error of the store"), F.pct(acc.train_all.mape, 1), F.pct(acc.test.mape, 1), dash],
             [L("Błąd rocznej sprzedaży sklepu", "Error of the yearly store sales"), F.pct(acc.train_all.year_error, 1), F.pct(acc.test.year_error, 1), dash],
           ].map(r => h("tr", {}, h("td", { class: "l", style: "white-space:normal", text: r[0] }), h("td", { text: r[1] }), h("td", { text: r[2] }), h("td", { text: r[3] })))))))),
@@ -1184,7 +1307,7 @@ function viewMethod() {
       h("div", { class: "steps", style: "margin-top:14px;border-top:1px solid var(--line)" },
         step(1, L("Dane", "Data"), L(`${nWeeks(T)} sprzedaży: ${nProducts(N)}, ceny, święta i dni SNAP.`, `${nWeeks(T)} of sales: ${nProducts(N)}, prices, holidays and SNAP days.`), METHOD.data),
         step(2, L("Model", "Model"), L(`${F.int(SPEC.trees)} drzew wzmacnianych gradientowo uczy się na wszystkich produktach i całej przeszłości; przewiduje każdy z ${H} tygodni.`, `${F.int(SPEC.trees)} gradient-boosted trees learn from all products and the whole past; they predict each of the ${H} weeks.`), METHOD.model),
-        step(3, L("Kształt roku", "Shape of the year"), L("Tygodnie zeszłego roku na nowym kalendarzu, uśrednione z modelem.", "Last year's weeks on the new calendar, averaged with the model."), METHOD.shape),
+        step(3, L("Kształt roku", "Shape of the year"), L("Średnia trzech prognoz tygodni: zeszły rok na nowym kalendarzu, typowy rok i model.", "The average of three forecasts of the weeks: last year on the new calendar, the typical year and the model."), METHOD.shape),
         step(4, L("Plan i pieniądze", "Plan and money"), L("Ilość na rok, widełki i efekt w pieniądzach przy Twojej marży.", "The yearly quantity, the range and the effect in money at your margin."), METHOD.saving))),
     h("section", { class: "card", id: "model" },
       h("header", {}, h("div", { class: "t" }, h("h2", { text: L("Model i równania", "The model and its equations") }),

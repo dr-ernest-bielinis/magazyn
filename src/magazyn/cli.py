@@ -305,14 +305,22 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def _plan_summary(results: dict) -> str:
+    """The plan in five lines. Training is the final model on every year of the past, as in the app."""
     store = results["scopes"]["store"]["accuracy"]
-    year = results["model"]["products"]["year"]
+    year, month = results["model"]["products"]["year"], results["model"]["products"]["month"]
     t, d = results["totals"], results["data"]
+
+    def pct(value) -> str:
+        return "-" if value is None else f"{value:.1%}"
+
     return "\n".join([
         f"Plan for {d['plan_start']} to {d['plan_end']}: {d['n_plan']} of {d['n_products']} products",
-        f"  yearly units per product    R2 training {year['train']['r2']:.1%}, test {year['test']['r2']:.1%}"
-        f"  (ordering as last year: {year['comparable']['last_year_r2']:.1%})",
-        f"  weekly store sales, MAPE    training {store['train']['mape']:.1%}, test {store['test']['mape']:.1%}",
+        f"  yearly units per product    R2 training {pct(year['train_all']['r2'])}, test {pct(year['test']['r2'])}"
+        f"  (ordering as last year: {pct(year['comparable']['last_year_r2'])})",
+        f"  monthly units per product   R2 training {pct(month['train_all']['r2'])}, test {pct(month['test']['r2'])}"
+        f"  (the same months a year earlier: {pct(month['comparable']['last_year_r2'])})",
+        f"  weekly store sales          R2 training {pct(store['train_all']['r2'])}, test {pct(store['test']['r2'])};"
+        f" MAPE training {pct(store['train_all']['mape'])}, test {pct(store['test']['mape'])}",
         f"  order less: {t['less']['n']} products, {t['less']['saving']:,.0f} USD of stock avoided;"
         f" order more: {t['more']['n']} products, {t['more']['profit']:,.0f} USD of margin"
         f" (margin {results['meta']['config']['margin']:.0%})",

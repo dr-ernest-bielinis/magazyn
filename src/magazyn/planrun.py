@@ -6,8 +6,8 @@ Steps (each one a function below):
     forecasts    rolling-origin test folds and the final model, which learns from every week
                  of the data (cached: this is the slow part)
     guard        one bound of plausibility on every weekly forecast
-    shape        the model's weekly curve joined with last year's weeks on the new calendar,
-                 for every test fold and for the plan year
+    shape        the model's weekly curve joined with last year's weeks on the new calendar and
+                 with the season line, for every test fold and for the plan year
     assemble     the fit of the final model to the whole past, accuracy on training and
                  test data, the order plan, segments, money, everything the app shows
 
@@ -62,7 +62,6 @@ class PlanConfig:
     adi_cut: float = 1.32  # Syntetos, Boylan and Croston (2005)
     cv2_cut: float = 0.49
     forecast_cap: float = 3.0  # a weekly forecast may not exceed this multiple of the product's highest weekly sales so far
-    copy_weight: float = ys.WEIGHT  # share of last year's weeks (on the new calendar) in the plan line
     ridge: float = ys.RIDGE  # shrinkage of the event effects in the calendar regression
     history_step: int = 4  # weeks per point of the product history carried into the app
     model: ym.ModelConfig = field(default_factory=ym.ModelConfig)
@@ -325,7 +324,7 @@ def yearly(weekly: np.ndarray) -> np.ndarray:
 
 # --------------------------------------------------------------------------- the weekly shape
 def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
-    """The model's forecasts joined with last year's weeks on the new calendar (yearshape).
+    """The model's forecasts joined with last year's weeks on the new calendar and with the season line (yearshape).
 
     Done the same way everywhere: for every test fold (calendar effects from
     the weeks before the fold's origin only), for the final model's forecasts
@@ -333,6 +332,10 @@ def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
     has seen), and for the plan year. An origin with less than a year behind it
     has no last year to copy, and one with too short a history has no calendar
     effects yet; the rule is the same as for a young product or department.
+
+    For every test fold the season line is also drawn with the coefficients of
+    hindsight (estimated from all weeks, the tested year included). No forecast
+    uses it: it only says how far the weekly shape could be known at best.
     """
     fb, T = prep.fb, prep.panel.n_weeks
     y = fb.y
@@ -343,27 +346,31 @@ def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
     train = np.full(fc["train"].shape, np.nan)
     fold_lines = []
     for k, o in enumerate(origins):
-        change, _ = ys.department_changes(y, fb.dept, n_dept, o, design, cfg.ridge)
+        change, profile, _ = ys.department_changes(y, fb.dept, n_dept, o, design, cfg.ridge)
         in_plan = np.isfinite(fc["test"][k][:, 0])
         comparable = in_plan & (fb.first <= o - H)
         last = y[:, o - H : o]
-        test[k], lines = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, change, cfg.copy_weight)
-        train[k], _ = ys.shape_year(fc["train"][k], last, in_plan, comparable, fb.dept, change, cfg.copy_weight)
-        _, plain = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, np.ones_like(change), cfg.copy_weight)
+        test[k], lines = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, change, profile)
+        train[k], _ = ys.shape_year(fc["train"][k], last, in_plan, comparable, fb.dept, change, profile)
+        _, plain = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, np.ones_like(change), profile)
         lines["copy_plain"] = plain["copy"]  # last year's weeks without the calendar change, for the comparison
+        _, known, _ = ys.department_changes(y, fb.dept, n_dept, o, design, cfg.ridge, upto=T)
+        _, hind = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, change, known)
+        lines["hindsight"] = hind["season"]  # the season line with coefficients from all weeks: a limit, never a forecast
+        lines["pair"] = (lines["model"] + lines["copy"]) / 2  # the plan line before the season line joined it (version 0.5)
         fold_lines.append(lines)
     early = [int(o) for o in fc["early_origins"]]
     train_early = np.full(fc["train_early"].shape, np.nan)
     for k, o in enumerate(early):
-        change, _ = ys.department_changes(y, fb.dept, n_dept, o, design, cfg.ridge)
+        change, profile, _ = ys.department_changes(y, fb.dept, n_dept, o, design, cfg.ridge)
         in_plan = np.isfinite(fc["train_early"][k][:, 0])
         comparable = in_plan & (fb.first <= o - H)  # nobody when the origin has less than a year behind it
         last = y[:, o - H : o] if o >= H else np.zeros((fb.n, H))
-        train_early[k], _ = ys.shape_year(fc["train_early"][k], last, in_plan, comparable, fb.dept, change, cfg.copy_weight)
-    change, betas = ys.department_changes(y, fb.dept, n_dept, T, design, cfg.ridge)
+        train_early[k], _ = ys.shape_year(fc["train_early"][k], last, in_plan, comparable, fb.dept, change, profile)
+    change, profile, betas = ys.department_changes(y, fb.dept, n_dept, T, design, cfg.ridge)
     in_plan = np.isfinite(fc["future"][:, 0])
     comparable = in_plan & (fb.first <= T - H)
-    future, lines = ys.shape_year(fc["future"], y[:, T - H :], in_plan, comparable, fb.dept, change, cfg.copy_weight)
+    future, lines = ys.shape_year(fc["future"], y[:, T - H :], in_plan, comparable, fb.dept, change, profile)
     return {
         "origins": origins, "test": test, "train": train, "future": future,
         "early_origins": early, "train_early": train_early,
@@ -373,8 +380,8 @@ def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
 
 
 def shape_comparison(y: np.ndarray, sh: dict) -> dict:
-    """Weekly store totals on the test folds: the model alone, last year's weeks alone, and the plan line."""
-    names = ("model", "copy_plain", "copy", "plan")
+    """Weekly store totals on the test folds: every forecast of the shape alone, the plan line, and the limit of hindsight."""
+    names = ("model", "copy_plain", "copy", "season", "pair", "plan", "hindsight")
     rows = {name: [] for name in names}
     moved_weeks, moved_err = 0, {"copy_plain": [], "copy": []}
     for k, o in enumerate(sh["origins"]):
@@ -388,10 +395,21 @@ def shape_comparison(y: np.ndarray, sh: dict) -> dict:
         moved_weeks += int(moved.sum())
         for name in moved_err:
             moved_err[name].append(np.abs(a[moved] - lines[name][moved]) / a[moved])
-    out = {name: {"mape": _mean(m for m, _ in v), "r2": _mean(r for _, r in v), "mape_folds": [m for m, _ in v]}
+    out = {name: {"mape": _mean(m for m, _ in v), "r2": _mean(r for _, r in v), "mape_folds": [m for m, _ in v],
+                  "r2_folds": [r for _, r in v]}
            for name, v in rows.items()}
     out["moved_weeks"] = {"n": moved_weeks} | {
         name: float(np.concatenate(v).mean()) if moved_weeks else None for name, v in moved_err.items()}
+    # How the season line was chosen (version 0.6): on the earlier half of the tests. The later half took
+    # no part in the choice and shows what the choice is worth; the last test is shown on its own.
+    half = len(sh["origins"]) // 2
+    r2_of = {name: [r for _, r in rows[name]] for name in ("pair", "plan", "hindsight")}
+    out["choice"] = {
+        "folds": half, "origins": [int(o) for o in sh["origins"][:half]],
+        "before": {"chosen": _mean(r2_of["pair"][:half]), "confirmed": _mean(r2_of["pair"][half:]), "last": r2_of["pair"][-1]},
+        "after": {"chosen": _mean(r2_of["plan"][:half]), "confirmed": _mean(r2_of["plan"][half:]), "last": r2_of["plan"][-1]},
+        "hindsight": {"chosen": _mean(r2_of["hindsight"][:half]), "confirmed": _mean(r2_of["hindsight"][half:]), "last": r2_of["hindsight"][-1]},
+    }
     return out
 
 
@@ -446,7 +464,8 @@ def scope_accuracy(mask: np.ndarray, y: np.ndarray, sh: dict) -> dict:
                  "mape_quarters": [_mean(x["mape_quarters"][q] for x in folds) for q in range(n_q)]},
         "train": {"mape": over("train_mape"), "r2": over("train_r2"), "year_error": over("train_year_error")},
         "early": early,
-        "train_all": {"mape": over_all("train_mape"), "year_error": over_all("train_year_error"), "origins": len(early) + len(folds)},
+        "train_all": {"mape": over_all("train_mape"), "r2": over_all("train_r2"), "year_error": over_all("train_year_error"),
+                      "origins": len(early) + len(folds)},
         # 80% of the tested weeks of each quarter of the horizon lay between these two multiples of the forecast
         "band": [[float(np.quantile(r, 0.1)), float(np.quantile(r, 0.9))] if r else None for r in ratios],
     }
@@ -499,9 +518,20 @@ def scope_block(mask: np.ndarray, y: np.ndarray, sh: dict, T: int, fitted: np.nd
     }
 
 
-def product_accuracy(y: np.ndarray, sh: dict, first: np.ndarray, fitted: np.ndarray) -> dict:
-    """Accuracy at the level the plan is made: units per product per year (and per week, for reference)."""
+def _against(actual: np.ndarray, forecast: np.ndarray, reference: np.ndarray) -> float | None:
+    """R2 of a forecast against a reference forecast: the share of the reference's squared error it removes."""
+    base = float(((actual - reference) ** 2).sum())
+    return 1 - float(((actual - forecast) ** 2).sum()) / base if base > 0 else None
+
+
+def product_accuracy(y: np.ndarray, sh: dict, first: np.ndarray, fitted: np.ndarray, starts: list) -> dict:
+    """Accuracy at the levels the plan is used: units per product per year and per calendar month (and per week, for reference).
+
+    `starts` holds the first day of every week, so that the weeks of each tested year can be laid out
+    over its calendar months exactly as the purchase list does (a week counts with the share of its days).
+    """
     A, F, G, B, has_b, aw, fw, folds = [], [], [], [], [], [], [], []
+    Am, Fm, Gm, Bm, cm, month_mape = [], [], [], [], [], []
     for k, o in enumerate(sh["origins"]):
         ok = np.isfinite(sh["test"][k][:, 0])
         a, b = y[ok, o : o + H].sum(axis=1), y[ok, o - H : o].sum(axis=1)
@@ -510,12 +540,21 @@ def product_accuracy(y: np.ndarray, sh: dict, first: np.ndarray, fitted: np.ndar
         aw.append(y[ok, o : o + H].ravel()); fw.append(sh["test"][k][ok].ravel())
         folds.append({"origin": o, "n": int(ok.sum()), "r2": r2(a, f), "wape": wape(a, f),
                       "train_r2": r2(a, g), "train_wape": wape(a, g)})
-    Ae, Ge, early = [], [], []
+        share = op.month_table(dt.date.fromisoformat(str(starts[o])[:10]), H)[1].T / 7  # (weeks, months)
+        am, fm = y[ok, o : o + H] @ share, sh["test"][k][ok] @ share
+        Am.append(am.ravel()); Fm.append(fm.ravel()); Gm.append((sh["train"][k][ok] @ share).ravel())
+        Bm.append((y[ok, o - H : o] @ share).ravel()); cm.append(np.repeat(first[ok] <= o - H, share.shape[1]))
+        month_mape.append(mape(am.sum(axis=0), fm.sum(axis=0)))
+    Ae, Ge, Ame, Gme, early = [], [], [], [], []
     for k, o in enumerate(sh["early_origins"]):  # years the final model has seen and no fold can test
         ok = np.isfinite(sh["train_early"][k][:, 0])
         a, g = y[ok, o : o + H].sum(axis=1), yearly(sh["train_early"][k][ok])
         Ae.append(a); Ge.append(g)
         early.append({"origin": o, "n": int(ok.sum()), "train_r2": r2(a, g), "train_wape": wape(a, g)})
+        share = op.month_table(dt.date.fromisoformat(str(starts[o])[:10]), H)[1].T / 7
+        Ame.append((y[ok, o : o + H] @ share).ravel()); Gme.append((sh["train_early"][k][ok] @ share).ravel())
+    Am_all, Gm_all = np.concatenate(Ame + Am), np.concatenate(Gme + Gm)
+    Am, Fm, Gm, Bm, cm = (np.concatenate(v) for v in (Am, Fm, Gm, Bm, cm))
     A_all, G_all = np.concatenate(Ae + A), np.concatenate(Ge + G)
     A, F, G, B, has_b = (np.concatenate(v) for v in (A, F, G, B, has_b))
     aw, fw = np.concatenate(aw), np.concatenate(fw)
@@ -536,7 +575,21 @@ def product_accuracy(y: np.ndarray, sh: dict, first: np.ndarray, fitted: np.ndar
                 "model_r2": r2(A[c], F[c]), "model_wape": wape(A[c], F[c]), "model_r2_log": r2(np.log1p(A[c]), np.log1p(F[c])),
                 "last_year_r2": r2(A[c], B[c]), "last_year_wape": wape(A[c], B[c]),
                 "last_year_r2_log": r2(np.log1p(A[c]), np.log1p(B[c])),
+                # how much of the squared error of "order as last year" the plan removes (out-of-sample R2)
+                "r2_against_last_year": _against(A[c], F[c], B[c]),
             },
+        },
+        # the plan by calendar month, as the purchase list uses it: a week counts with the share of its days
+        "month": {
+            "test": {"r2": r2(Am, Fm), "wape": wape(Am, Fm), "n": int(len(Am))},
+            "train": {"r2": r2(Am, Gm), "wape": wape(Am, Gm)},
+            "train_all": {"r2": r2(Am_all, Gm_all), "wape": wape(Am_all, Gm_all), "n": int(len(Am_all))},
+            "comparable": {"n": int(cm.sum()), "model_r2": r2(Am[cm], Fm[cm]), "last_year_r2": r2(Am[cm], Bm[cm]),
+                           "model_wape": wape(Am[cm], Fm[cm]), "last_year_wape": wape(Am[cm], Bm[cm]),
+                           "r2_against_last_year": _against(Am[cm], Fm[cm], Bm[cm])},
+            # monthly totals of the store: only the error is reported. Their R2 inside a year says nothing:
+            # in units it is carried by the length of the months, per day the months hardly differ.
+            "store": {"mape": _mean(month_mape), "mape_range": _range(month_mape)},
         },
         "week": {
             "test": {"r2": r2(aw, fw), "wape": wape(aw, fw), "n": int(len(aw))},
@@ -819,10 +872,12 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
     for j, name in enumerate(prep.dept_names):
         scopes[name]["model"] = _r(sh["lines"]["model"][j], 1)
         scopes[name]["copy"] = _r(sh["lines"]["copy"][j], 1)
+        scopes[name]["season"] = _r(sh["lines"]["season"][j], 1)
         scopes[name]["change"] = _r(sh["change"][j], 4)
         scopes[name]["effects"] = calendar_effects(sh["betas"][j], sh["design"])
     scopes["store"]["model"] = _r(sh["lines"]["model"].sum(axis=0), 1)
     scopes["store"]["copy"] = _r(sh["lines"]["copy"].sum(axis=0), 1)
+    scopes["store"]["season"] = _r(sh["lines"]["season"].sum(axis=0), 1)
     # the store's calendar change: the departments' changes weighted by what they sold in the same week last year
     weight = np.array([last_comparable[fb.dept == j].sum(axis=0) for j in range(len(prep.dept_names))])
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -926,11 +981,14 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
             "folds": [{"origin": int(o), "plan_start": str(weeks["week_start"].iloc[int(o)]),
                        "test_end": str(weeks["week_end"].iloc[int(o) + H - 1]),
                        "n": int(np.isfinite(sh["test"][k][:, 0]).sum())} for k, o in enumerate(sh["origins"])],
-            "products": product_accuracy(y, sh, fb.first, fc["fitted"]),
+            "products": product_accuracy(y, sh, fb.first, fc["fitted"], weeks["week_start"].tolist()),
             "shape": {
-                "weight": cfg.copy_weight, "ridge": cfg.ridge, "fourier": ys.FOURIER, "leads": list(ys.LEADS),
+                "members": list(ys.MEMBERS), "members_used": [int(v) for v in sh["lines"]["members"]],
+                "ridge": cfg.ridge, "fourier": ys.FOURIER, "leads": list(ys.LEADS),
                 "columns": len(design.names), "calendar_columns": int(design.calendar.sum()),
                 "min_weeks": ys.MIN_WEEKS, "comparison": shape_comparison(y, sh),
+                # what season and calendar cannot explain in the store's weeks, even fitted to all of them
+                "residual": ys.residual_memory(y.sum(axis=0), T, design, cfg.ridge),
             },
         },
         "money_check": fold_money(y, fb.price, sh, fb.first, cfg),
@@ -982,7 +1040,7 @@ def run_plan(m5_path: str | Path, out_dir: str | Path, cfg: PlanConfig | None = 
     fc, guard_info = guard(prep, forecasts(prep, cfg, out_dir / "cache", log), cfg)
     log(f"Bound on weekly forecasts ({cfg.forecast_cap:g} x the product's highest week so far): "
         f"{guard_info['plan']['weeks']} weeks of the plan, {guard_info['test']['weeks']} of {guard_info['test']['of_weeks']:,} tested weeks")
-    log("Weekly shape: last year's weeks on the new calendar, averaged with the model")
+    log("Weekly shape: the model's curve, last year's weeks on the new calendar and the season line, averaged")
     sh = shape(prep, fc, cfg)
     log("Order plan, segments, accuracy and money")
     results = assemble(prep, fc, sh, cfg, guard_info)

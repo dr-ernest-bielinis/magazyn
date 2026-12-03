@@ -135,6 +135,11 @@ def _number(text: str) -> float:
     return float(match.replace(",", "."))
 
 
+def _percents(text: str) -> list[float]:
+    """Every percentage printed in a text, in either language, with its sign."""
+    return [float(x.replace("\u2212", "-").replace(",", ".")) for x in re.findall(r"([\u2212-]?\d+(?:[.,]\d+)?)%", text)]
+
+
 def _whole(value: float) -> float:
     """A value as the page prints it: rounded half up to a whole number (JavaScript's Math.round)."""
     return float(math.floor(value + 0.5))
@@ -404,9 +409,24 @@ def test_charts_show_the_past_and_the_future(browser, app):
     # the plan year week by week, with and without its parts
     _go(page, "future")
     assert page.locator("#yearPlot path.l-plan").count() == 1 and page.locator("#yearPlot path.l-ghost").count() == 1
-    assert page.locator("#yearPlot path.l-a").count() == 0
+    assert page.locator("#yearPlot path.l-a, #yearPlot path.l-b, #yearPlot path.l-c").count() == 0
+    assert page.locator("#view .legend span").count() == 3
     page.click("#parts")
-    assert page.locator("#yearPlot path.l-a").count() == 1 and page.locator("#yearPlot path.l-b").count() == 1
+    # the three forecasts the plan line is the mean of: last year on the new calendar, the model, the typical year
+    for line in ("l-a", "l-b", "l-c"):
+        assert page.locator(f"#yearPlot path.{line}").count() == 1, line
+        assert "NaN" not in page.locator(f"#yearPlot path.{line}").get_attribute("d")
+    assert page.locator("#view .legend span").count() == 6 and "typowy rok" in page.inner_text("#view .legend")
+    box = page.locator("#yearPlot rect.hit").bounding_box()
+    page.mouse.move(box["x"] + box["width"] * 0.5, box["y"] + box["height"] / 2)
+    tip = page.inner_text("#tip")
+    assert "Typowy rok" in tip and "Model" in tip and "Rok temu na nowym kalendarzu" in tip
+    week = page.evaluate("""() => { const S = MAGAZYN.R.scopes[MAGAZYN.state.scope], n = MAGAZYN.R.model.shape.members_used;
+        const j = MAGAZYN.R.data.dept_names.indexOf(MAGAZYN.state.scope); return { k: n[j], plan: S.plan, model: S.model, copy: S.copy, season: S.season }; }""")
+    k = week["k"]  # the chart shows the last department: its plan line is the mean of the forecasts it has
+    for w in range(52):
+        mean = (week["model"][w] + week["copy"][w] + week["season"][w] - (3 - k) * week["model"][w]) / k
+        assert week["plan"][w] == pytest.approx(mean, abs=0.11)
     # the chart keeps the scope chosen before (the last department); the table below is always the whole store
     assert page.locator("#yearPlot path.up, #yearPlot path.down").count() == page.evaluate("MAGAZYN.changedWeeks(MAGAZYN.state.scope).length")
     changed = page.evaluate("MAGAZYN.changedWeeks('store').length")
@@ -435,7 +455,23 @@ def test_charts_show_the_past_and_the_future(browser, app):
         assert page.input_value("#scopeTest") == scope  # the two charts of the view always show the same scope
     page.select_option("#scopeTest", "store")
     assert page.input_value("#scope") == "store" and _number(page.locator("#fitFacts b").first.inner_text()) == pytest.approx(res["scopes"]["store"]["fit"]["r2"] * 100, abs=0.051)
-    assert page.locator("#accTable tbody tr").count() == 6 and page.locator("#bibliography li").count() >= 20
+    assert page.locator("#bibliography li").count() >= 20
+    # accuracy in numbers: training and test side by side for the year, the month and the store's weeks
+    year, month, acc = res["model"]["products"]["year"], res["model"]["products"]["month"], res["scopes"]["store"]["accuracy"]
+    want = [[year["train_all"]["r2"], year["test"]["r2"], None], [None, year["comparable"]["model_r2"], year["comparable"]["last_year_r2"]],
+            [year["train_all"]["wape"], year["test"]["wape"], None], [None, year["comparable"]["model_wape"], year["comparable"]["last_year_wape"]],
+            [month["train_all"]["r2"], month["test"]["r2"], None], [None, month["comparable"]["model_r2"], month["comparable"]["last_year_r2"]],
+            [acc["train_all"]["r2"], acc["test"]["r2"], None],
+            [acc["train_all"]["mape"], acc["test"]["mape"], None], [acc["train_all"]["year_error"], acc["test"]["year_error"], None]]
+    assert page.locator("#accTable tbody tr").count() == len(want)
+    for r, row in enumerate(want):
+        cells = page.locator(f"#accTable tbody tr:nth-child({r + 1}) td").all_inner_texts()[1:]
+        for got, value in zip(cells, row):
+            assert got == "–" if value is None else _percents(got) == pytest.approx([100 * value], abs=0.051), (r, got, value)
+    assert acc["train_all"]["r2"] == pytest.approx(sum(f["train_r2"] for f in acc["early"] + acc["folds"]) / (len(acc["early"]) + len(acc["folds"])))
+    shown = page.locator("#accuracy .facts b").all_inner_texts()
+    assert [_percents(t)[0] for t in shown] == pytest.approx([100 * v for v in (year["test"]["r2"], year["test"]["wape"], month["test"]["r2"], acc["test"]["r2"],
+                                                                                acc["test"]["mape"], acc["test"]["year_error"])], abs=0.051)
     assert errors == []
     ctx.close()
 
@@ -533,9 +569,15 @@ def test_method_view_names_the_model_and_shows_its_equations(browser, app, lang)
     assert terms.count() == page.evaluate("Object.keys(MAGAZYN.GLOSSARY).length") >= 8
     for j in range(terms.count()):
         assert len(terms.nth(j).locator("h4").inner_text()) > 4 and len(terms.nth(j).locator(".text").inner_text()) > 80
-    r2 = page.locator("#glossary .term[data-term=r2] .here").inner_text()
-    shown = [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d)%", r2)]
-    assert shown == pytest.approx([year["train_all"]["r2"] * 100, year["test"]["r2"] * 100, res["scopes"]["store"]["fit"]["r2"] * 100], abs=0.051)
+    month, store = res["model"]["products"]["month"], res["scopes"]["store"]
+    shown = _percents(page.locator("#glossary .term[data-term=r2] .here").inner_text())
+    assert shown == pytest.approx([100 * v for v in (year["train_all"]["r2"], year["test"]["r2"], month["train_all"]["r2"], month["test"]["r2"],
+                                                     store["fit"]["r2"], store["accuracy"]["test"]["r2"])], abs=0.051)
+    note = _percents(page.locator("#glossary .term[data-term=r2] .note").inner_text())  # the room to explain, the error, the limit of hindsight
+    assert note == pytest.approx([100 * v for v in (store["accuracy"]["test"]["spread"], store["accuracy"]["test"]["mape"],
+                                                    res["model"]["shape"]["comparison"]["hindsight"]["r2"])], abs=0.051)
+    against = _percents(page.locator("#glossary .term[data-term=r2base] .here").inner_text())
+    assert against == pytest.approx([100 * year["comparable"]["r2_against_last_year"], 100 * month["comparable"]["r2_against_last_year"]], abs=0.051)
     # the links at the top lead to the sections of the page
     for target in page.eval_on_selector_all("#jumps button", "els => els.map(e => e.dataset.jump)"):
         assert page.locator(f"#{target}").count() == 1, target
@@ -543,6 +585,118 @@ def test_method_view_names_the_model_and_shows_its_equations(browser, app, lang)
         assert not (POLISH_LETTERS & set(_prose(page, "#view")))
     text = page.inner_text("#view")
     assert not [w for w in BAD_WORDS if w in text]
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_shape_panel_compares_the_lines_and_tells_how_the_line_was_chosen(browser, app, lang):
+    ctx, page, errors = _open(browser, app, lang=lang, view="future")
+    res = app["results"]
+    shape = res["model"]["shape"]
+    c, ch, residual = shape["comparison"], shape["comparison"]["choice"], shape["residual"]
+    page.locator("#view button.q").first.click()  # the "?" of the chart of the plan year
+    page.wait_for_selector("#drawer.on")
+    assert ("Trzy prognozy" if lang == "pl" else "Three forecasts") in page.inner_text("#drSub")
+    # every line of the comparison with its error and its R2
+    rows = page.locator("#lines tbody tr")
+    order = ("model", "copy_plain", "copy", "season", "pair", "plan", "hindsight")
+    assert rows.count() == len(order)
+    for j, name in enumerate(order):
+        cells = rows.nth(j).locator("td")
+        assert _percents(cells.nth(1).inner_text()) == pytest.approx([c[name]["mape"] * 100], abs=0.0051), name
+        assert _percents(cells.nth(2).inner_text()) == pytest.approx([c[name]["r2"] * 100], abs=0.051), name
+    paragraphs = page.locator("#drBody > p").all_inner_texts()
+    # how the make-up of the line was chosen: every number and every "rose" or "fell" follows from the results
+    chosen = next(p for p in paragraphs if p.startswith("Jak wybrano" if lang == "pl" else "How the make-up"))
+    pairs = [(ch["before"][key], ch["after"][key]) for key in ("chosen", "confirmed", "last")]
+    assert _percents(chosen) == pytest.approx([100 * v for pair in pairs for v in pair], abs=0.051)
+    rose, fell = ("wzrosło", "spadło") if lang == "pl" else ("rose", "fell")
+    assert re.findall(f"{rose}|{fell}", chosen) == [rose if after > before else fell for before, after in pairs]
+    folds = res["model"]["folds"]
+    apart = folds[-1]["origin"] >= folds[ch["folds"] - 1]["origin"] + 52
+    assert (("żadnego wspólnego tygodnia" if lang == "pl" else "shares no week") in chosen) == apart
+    assert str(ch["folds"]) in chosen and str(len(folds) - ch["folds"]) in chosen
+    # the limit: the season line of hindsight, and what is left once season and calendar are taken out
+    limit = next(p for p in paragraphs if p.startswith("Granica" if lang == "pl" else "The limit"))
+    assert _percents(limit) == pytest.approx([100 * c["hindsight"]["r2"], 100 * c["hindsight"]["mape"], 100 * residual["r2"]], abs=0.051)
+    for lag in ("1", "52"):
+        assert page.evaluate("x => MAGAZYN.F.dec(x, 2)", residual["autocorrelation"][lag]) in limit
+    gone = abs(residual["autocorrelation"]["52"]) < 0.1
+    assert (("nie da się przewidzieć" if lang == "pl" else "cannot be predicted") in limit) == gone
+    # the equation of the plan line: three forecasts, a third each
+    line = page.locator("#drBody .eq-step[data-eq=line]")
+    assert line.locator(".eq > div").count() == 4 and line.locator(".where dt").count() == 4
+    assert "1\n3" in line.locator(".eq > div").nth(3).inner_text() or "13" in line.locator(".eq > div").nth(3).inner_text().replace("\n", "")
+    text = page.inner_text("#drawer")
+    assert "Dynamic harmonic regression" in text and not [w for w in BAD_WORDS if w in text]
+    if lang == "en":
+        assert not (POLISH_LETTERS & set(_prose(page, "#drBody")))
+    _close_drawer(page)
+    # the same for the client, in plain words: three views, and what the tests said about their average
+    page.locator("#view button.i").first.click()
+    page.wait_for_selector("#drawer.on")
+    told = page.inner_text("#drBody")
+    alone = [c[name]["mape"] for name in ("copy", "season", "model")]
+    better = c["plan"]["mape"] < min(alone)
+    assert (("lepiej niż każde" if lang == "pl" else "better than each") in told) == better
+    assert page.evaluate("x => MAGAZYN.F.pct(x, 1)", c["plan"]["mape"]) in told
+    assert ("Typowy rok" if lang == "pl" else "The typical year") in told
+    assert errors == []
+    ctx.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_accuracy_panel_reports_months_last_year_and_the_overlap_of_the_tests(browser, app, lang):
+    ctx, page, errors = _open(browser, app, lang=lang, view="method")
+    res = app["results"]
+    year, month = res["model"]["products"]["year"], res["model"]["products"]["month"]
+    store, folds = res["scopes"]["store"]["accuracy"], res["model"]["folds"]
+    page.evaluate("MAGAZYN.METHOD.accuracy()")
+    page.wait_for_selector("#drawer.on")
+    rows = page.locator("#monthAccuracy tbody tr")
+    want = [(month["train_all"]["r2"], month["train_all"]["wape"]), (month["train"]["r2"], month["train"]["wape"]), (month["test"]["r2"], month["test"]["wape"]),
+            (month["comparable"]["model_r2"], month["comparable"]["model_wape"]), (month["comparable"]["last_year_r2"], month["comparable"]["last_year_wape"])]
+    assert rows.count() == len(want)
+    for j, (r2, wape) in enumerate(want):
+        cells = rows.nth(j).locator("td")
+        assert _percents(cells.nth(1).inner_text()) == pytest.approx([100 * r2], abs=0.051) and _percents(cells.nth(2).inner_text()) == pytest.approx([100 * wape], abs=0.051)
+    paragraphs = page.locator("#drBody > p").all_inner_texts()
+    plain = lambda text: text.replace("\u00a0", "").replace(",", "").replace(" ", "")  # noqa: E731 - numbers without separators
+    # the yearly quantity against ordering as last year
+    last = next(p for p in paragraphs if p.startswith("Wobec zamawiania" if lang == "pl" else "Against ordering"))
+    cmp = year["comparable"]
+    assert _percents(last) == pytest.approx([100 * cmp["model_r2"], 100 * cmp["last_year_r2"], 100 * abs(cmp["r2_against_last_year"])], abs=0.051)
+    assert (("usuwa" if lang == "pl" else "removes") in last) == (cmp["r2_against_last_year"] >= 0) and str(cmp["n"]) in plain(last)
+    # the months: the counts and the store's monthly error
+    told = next(p for p in paragraphs if p.startswith("Miesiąc kalendarzowy" if lang == "pl" else "A calendar month"))
+    assert str(month["test"]["n"]) in plain(told) and str(month["train_all"]["n"]) in plain(told)
+    assert _percents(told) == pytest.approx([100 * abs(month["comparable"]["r2_against_last_year"]), 100 * month["store"]["mape"],
+                                              100 * month["store"]["mape_range"][0], 100 * month["store"]["mape_range"][1]], abs=0.051)
+    # weekly R2 of the store a year ahead, and why single departments are not judged by it
+    weekly = next(p for p in paragraphs if p.startswith("R² tygodni sklepu" if lang == "pl" else "R² of the store"))
+    depts = [res["scopes"][k]["accuracy"]["test"]["r2"] for k in res["data"]["dept_names"]]
+    assert _percents(weekly)[:5] == pytest.approx([100 * store["train_all"]["r2"], 100 * store["train"]["r2"], 100 * store["test"]["r2"],
+                                                   100 * store["test"]["r2_range"][0], 100 * store["test"]["r2_range"][1]], abs=0.051)
+    assert _percents(weekly)[5:] == pytest.approx([100 * min(depts), 100 * max(depts)], abs=0.51)
+    # the tested years overlap: the number of different weeks they cover
+    covered = folds[-1]["origin"] + 52 - folds[0]["origin"]
+    overlap = next(p for p in paragraphs if p.startswith("Testy nachodzą" if lang == "pl" else "The tests overlap"))
+    assert covered < len(folds) * 52 and str(covered) in overlap and str(len(folds) * 52) in overlap
+    # the measure "R2 against last year" is explained next to the ordinary one
+    assert page.locator("#drBody .term[data-term=r2base] .eq").count() == 1
+    text = page.inner_text("#drawer")
+    assert "Campbell" in text and not [w for w in BAD_WORDS if w in text]
+    if lang == "en":
+        assert not (POLISH_LETTERS & set(_prose(page, "#drBody")))
+    _close_drawer(page)
+    # the rule of the plan says what the plan quantity is and is not
+    page.evaluate("MAGAZYN.METHOD.planrule()")
+    page.wait_for_selector("#drawer.on")
+    rule = page.inner_text("#drBody")
+    assert ("oczekiwana sprzedaż, a nie poziom zapasu" if lang == "pl" else "expected sales, not a stock level") in rule and "Silver" in rule
     assert errors == []
     ctx.close()
 
@@ -739,7 +893,7 @@ def test_purchase_list_is_offered_among_the_downloads_and_explained(browser, app
     ctx, page, errors = _open(browser, app, lang="en", view="actions")
     closed = "!document.querySelector('#drawer').classList.contains('on')"
     section = page.locator("#months").locator("xpath=ancestor::section")
-    for button, words in ((".i", ("every month", "The marking")), (".q", ("whole units", "Saturday to Friday"))):
+    for button, words in ((".i", ("every month", "The marking")), (".q", ("whole units", "Saturday to Friday", "product-months", "before rounding"))):
         section.locator(f"header .help {button}").click()
         page.wait_for_selector("#drawer.on")
         text = page.locator("#drawer").inner_text()

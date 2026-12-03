@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from magazyn import orderplan as op, planrun as pr, segments, yearmodel as ym
+from magazyn import orderplan as op, planrun as pr, segments, yearmodel as ym, yearshape as ys
 
 FAST = pr.PlanConfig(n_folds=5, model=ym.ModelConfig(max_iter=30, max_leaf_nodes=15, min_samples_leaf=20, long_share=0.5))
 H = 52
@@ -235,7 +235,7 @@ def test_scopes_add_up(plan, parts):
     y = parts["prep"].fb.y
     store, depts = res["scopes"]["store"], [res["scopes"][k] for k in res["data"]["dept_names"]]
     n_weeks = res["data"]["n_weeks"]
-    for key in ("plan", "last_year", "history", "model", "copy"):
+    for key in ("plan", "last_year", "history", "model", "copy", "season"):
         total = np.sum([np.array(d[key], dtype=float) for d in depts], axis=0)
         assert np.allclose(total, np.array(store[key], dtype=float), atol=len(depts) * 0.051), key
     assert len(store["history"]) == n_weeks and len(store["plan"]) == H
@@ -256,11 +256,26 @@ def test_scopes_add_up(plan, parts):
             # the published plan and the published band are both rounded to 0.1, hence the tolerance
             for edge, ratio in ((low, acc["band"][q][0]), (high, acc["band"][q][1])):
                 assert np.allclose(edge[w], plan_line[w] * ratio, atol=0.05 * ratio + 0.051)
-        # the plan line is the average of the model and of last year's weeks on the new calendar, with the model's yearly total
-        model, copy = np.array(scope["model"], dtype=float), np.array(scope["copy"], dtype=float)
-        assert np.allclose(plan_line, 0.5 * (model + copy), atol=0.11)
-        assert plan_line.sum() == pytest.approx(model.sum(), rel=1e-3)
+        # every line of the weekly shape keeps the model's yearly total
+        model, copy, season = (np.array(scope[k], dtype=float) for k in ("model", "copy", "season"))
+        for line in (plan_line, copy, season):
+            assert line.sum() == pytest.approx(model.sum(), rel=1e-3)
         assert len(scope["change"]) == H and all(0.3 < c < 3 for c in scope["change"])
+    # the plan line of a department is the mean of the forecasts it has: the model's curve, last year's weeks on
+    # the new calendar, the season line. A forecast it does not have is published as the model's curve, so one
+    # formula covers one, two and three forecasts.
+    members = res["model"]["shape"]["members_used"]
+    assert res["model"]["shape"]["members"] == ["model", "copy", "season"] and len(members) == len(depts)
+    expected_store = np.zeros(H)
+    for k, d in zip(members, depts):
+        model, copy, season, plan_line = (np.array(d[key], dtype=float) for key in ("model", "copy", "season", "plan"))
+        assert (k == 0) == (d["n_plan"] == 0) and 0 <= k <= 3
+        if k:
+            expected = (model + copy + season - (3 - k) * model) / k
+            assert np.allclose(plan_line, expected, atol=0.11)
+            expected_store += expected
+    assert 3 in members  # the fixture has departments with all three forecasts
+    assert np.allclose(store["plan"], expected_store, atol=len(depts) * 0.11)
 
 
 def test_backtest_windows_tile_the_end_of_the_history(plan, parts):
@@ -307,15 +322,21 @@ def test_shape_of_a_fold_does_not_read_its_test_year(m5_zip, parts):
     prep, fc = parts["prep"], parts["fc"]
     k = 2
     o = int(fc["origins"][k])
-    before = pr.shape(prep, fc, FAST)["test"][k]
+    first = pr.shape(prep, fc, FAST)
+    before, lines = first["test"][k], first["fold_lines"][k]
     y = prep.fb.y
     saved = y[:, o:].copy()
     try:
         y[:, o:] = saved[:, ::-1] * 3 + 1
-        after = pr.shape(prep, fc, FAST)["test"][k]
+        second = pr.shape(prep, fc, FAST)
+        after, lines_after = second["test"][k], second["fold_lines"][k]
     finally:
         y[:, o:] = saved
     assert np.array_equal(before, after, equal_nan=True)
+    for name in ("model", "copy", "copy_plain", "season", "pair", "plan"):  # every line a forecast is made of
+        assert np.array_equal(lines[name], lines_after[name]), name
+    # the line of hindsight is the one thing that reads the tested year, which is why no forecast uses it
+    assert not np.array_equal(lines["hindsight"], lines_after["hindsight"])
 
 
 def test_segments_partition_the_plan(plan):
@@ -342,6 +363,104 @@ def test_product_accuracy_block(plan):
     assert year["test"]["r2_range"] == [min(f["r2"] for f in year["folds"]), max(f["r2"] for f in year["folds"])]
     assert year["train"]["r2"] > year["test"]["r2"] > 0.5  # the final model has seen the test years
     assert 0 < year["comparable"]["n"] <= year["test"]["n"]
+
+
+def _monthly(values, start, weeks=H):
+    """Weekly values of products laid out over the calendar months of a year that starts on `start`: a week counts by its days."""
+    days = np.array(op.month_table(start, weeks)[1], dtype=float)  # (months, weeks)
+    return values @ (days.T / 7)
+
+
+def test_accuracy_by_month_and_against_last_year(plan, parts):
+    """The monthly accuracy is the weekly test forecast laid out over calendar months, exactly as the purchase list lays out the plan."""
+    res, sh, fb = plan["results"], parts["sh"], parts["prep"].fb
+    y, starts = fb.y, parts["prep"].drivers.weeks["week_start"].tolist()
+    month, year = res["model"]["products"]["month"], res["model"]["products"]["year"]
+    A, F, G, B, full, store_err = [], [], [], [], [], []
+    Ay, Fy, By, fully = [], [], [], []
+    for k, o in enumerate(sh["origins"]):
+        ok = np.isfinite(sh["test"][k][:, 0])
+        start = pd.Timestamp(starts[o]).date()
+        a, f, g = (_monthly(v, start) for v in (y[ok, o : o + H], sh["test"][k][ok], sh["train"][k][ok]))
+        b = _monthly(y[ok, o - H : o], start)
+        assert a.shape[1] in (12, 13) and np.allclose(a.sum(axis=1), y[ok, o : o + H].sum(axis=1))  # months add up to the year
+        had = fb.first[ok] <= o - H
+        A.append(a.ravel()); F.append(f.ravel()); G.append(g.ravel()); B.append(b.ravel()); full.append(np.repeat(had, a.shape[1]))
+        store_err.append(pr.mape(a.sum(axis=0), f.sum(axis=0)))
+        Ay.append(y[ok, o : o + H].sum(axis=1)); Fy.append(pr.yearly(sh["test"][k][ok])); By.append(y[ok, o - H : o].sum(axis=1)); fully.append(had)
+    A, F, G, B, full = (np.concatenate(v) for v in (A, F, G, B, full))
+    assert month["test"]["n"] == len(A) and month["comparable"]["n"] == int(full.sum())
+    assert month["test"]["r2"] == pytest.approx(pr.r2(A, F)) and month["test"]["wape"] == pytest.approx(pr.wape(A, F))
+    assert month["train"]["r2"] == pytest.approx(pr.r2(A, G)) and month["train"]["wape"] == pytest.approx(pr.wape(A, G))
+    assert month["comparable"]["model_r2"] == pytest.approx(pr.r2(A[full], F[full]))
+    assert month["comparable"]["last_year_r2"] == pytest.approx(pr.r2(A[full], B[full]))
+    assert month["comparable"]["last_year_wape"] == pytest.approx(pr.wape(A[full], B[full]))
+    assert month["store"]["mape"] == pytest.approx(np.mean(store_err))
+    assert month["store"]["mape_range"] == pytest.approx([min(store_err), max(store_err)])
+    assert "r2" not in month["store"]  # the R2 of monthly store totals is carried by the length of the months: not reported
+
+    def against(actual, forecast, reference):  # the share of the reference's squared error the forecast removes
+        return 1 - ((actual - forecast) ** 2).sum() / ((actual - reference) ** 2).sum()
+
+    assert month["comparable"]["r2_against_last_year"] == pytest.approx(against(A[full], F[full], B[full]))
+    Ay, Fy, By, fully = (np.concatenate(v) for v in (Ay, Fy, By, fully))
+    assert year["comparable"]["r2_against_last_year"] == pytest.approx(against(Ay[fully], Fy[fully], By[fully]))
+    assert pr._against(np.array([1.0, 2.0]), np.array([1.0, 2.0]), np.array([2.0, 3.0])) == 1.0  # a perfect forecast
+    assert pr._against(np.array([1.0, 2.0]), np.array([2.0, 3.0]), np.array([2.0, 3.0])) == 0.0  # no better than the reference
+    assert pr._against(np.array([1.0, 2.0]), np.array([3.0, 4.0]), np.array([2.0, 3.0])) == -3.0  # twice the error: four times the squares
+    assert pr._against(np.array([1.0, 2.0]), np.array([3.0, 4.0]), np.array([1.0, 2.0])) is None  # a reference without error
+    # training on the whole past: the early origins and the fold origins of the final model together
+    A_all, G_all = [A], [G]
+    for k, o in enumerate(sh["early_origins"]):
+        ok = np.isfinite(sh["train_early"][k][:, 0])
+        start = pd.Timestamp(starts[o]).date()
+        A_all.append(_monthly(y[ok, o : o + H], start).ravel()); G_all.append(_monthly(sh["train_early"][k][ok], start).ravel())
+    A_all, G_all = np.concatenate(A_all), np.concatenate(G_all)
+    assert month["train_all"]["n"] == len(A_all) and month["train_all"]["r2"] == pytest.approx(pr.r2(A_all, G_all))
+    assert month["train_all"]["wape"] == pytest.approx(pr.wape(A_all, G_all))
+
+
+def test_lines_of_the_weekly_shape_are_compared_on_the_tests(plan, parts):
+    """Every forecast of the shape, their mean, the earlier mean of two and the limit of hindsight, on the store's tested weeks."""
+    res, sh, fb = plan["results"], parts["sh"], parts["prep"].fb
+    y, T = fb.y, fb.T
+    shape = res["model"]["shape"]
+    c = shape["comparison"]
+    names = ("model", "copy_plain", "copy", "season", "pair", "plan", "hindsight")
+    for name in names:
+        assert len(c[name]["r2_folds"]) == len(c[name]["mape_folds"]) == FAST.n_folds
+        assert c[name]["mape"] == pytest.approx(np.mean(c[name]["mape_folds"])) and c[name]["r2"] == pytest.approx(np.mean(c[name]["r2_folds"]))
+    store = res["scopes"]["store"]["accuracy"]
+    assert c["plan"]["r2_folds"] == pytest.approx([f["r2"] for f in store["folds"]])  # the plan line is what the tests forecast
+    assert c["plan"]["mape_folds"] == pytest.approx([f["mape"] for f in store["folds"]])
+    with_season = 0
+    for k, o in enumerate(sh["origins"]):
+        lines = sh["fold_lines"][k]
+        ok = np.isfinite(sh["test"][k][:, 0])
+        actual = y[ok, o : o + H].sum(axis=0)
+        assert np.allclose(lines["pair"], (lines["model"] + lines["copy"]) / 2)
+        assert np.allclose(lines["plan"].sum(axis=0), sh["test"][k][ok].sum(axis=0))
+        for name in names:  # every line keeps the model's yearly total: only the spread over the weeks differs
+            assert np.allclose(lines[name].sum(axis=1), lines["model"].sum(axis=1), rtol=1e-9), name
+            assert c[name]["r2_folds"][k] == pytest.approx(pr.r2(actual, lines[name].sum(axis=0)))
+            assert c[name]["mape_folds"][k] == pytest.approx(pr.mape(actual, lines[name].sum(axis=0)))
+        assert not np.allclose(lines["hindsight"], lines["season"])  # hindsight knows more than the origin did
+        with_season += int((lines["members"] == 3).any())
+        # an origin with too short a history has no season line yet: the plan line is the mean of two there
+        short = lines["members"] == 2
+        if short.any() and o < ys.MIN_WEEKS + 2 * ys.HALF:
+            assert np.allclose(lines["season"][short], lines["model"][short]) and np.allclose(lines["plan"][short], lines["pair"][short])
+    assert 0 < with_season <= FAST.n_folds
+    # how the make-up of the line was chosen: the older half of the tests; the later half and the last test show its worth
+    ch, half = c["choice"], FAST.n_folds // 2
+    assert ch["folds"] == half and ch["origins"] == sh["origins"][:half]
+    for key, name in (("before", "pair"), ("after", "plan"), ("hindsight", "hindsight")):
+        r = c[name]["r2_folds"]
+        assert ch[key]["chosen"] == pytest.approx(np.mean(r[:half])) and ch[key]["confirmed"] == pytest.approx(np.mean(r[half:]))
+        assert ch[key]["last"] == r[-1]
+    # what season and calendar leave unexplained in the store's weeks, fitted to all of them
+    assert shape["residual"] == ys.residual_memory(y.sum(axis=0), T, sh["design"], FAST.ridge)
+    assert set(shape["residual"]["autocorrelation"]) == {"1", "4", "13", "52"} and 0 < shape["residual"]["r2"] < 1
 
 
 def test_training_is_reported_on_the_whole_past(plan, parts):
@@ -566,4 +685,4 @@ def test_cache_key_depends_on_the_model_settings_only(m5_zip):
     assert pr._cache_key(prep, FAST) != pr._cache_key(prep, other)
     assert pr._cache_key(prep, FAST) == pr._cache_key(pr.prepare(m5_zip, FAST), FAST)
     # the weekly shape and the plan rule are applied after the cache: changing them must not retrain the model
-    assert pr._cache_key(prep, FAST) == pr._cache_key(prep, replace(FAST, copy_weight=0.3, ridge=1.0, tolerance=0.1, margin=0.3, forecast_cap=1.5))
+    assert pr._cache_key(prep, FAST) == pr._cache_key(prep, replace(FAST, ridge=1.0, tolerance=0.1, margin=0.3, forecast_cap=1.5))
