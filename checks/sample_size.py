@@ -51,21 +51,22 @@ def main(m5: Path, res_dir: Path) -> None:
             if int(z["origins"][-1]) == origin:
                 reference = z["test"][-1]
     design = ys.calendar_design(prep.drivers)
-    change, _ = ys.department_changes(y, fb.dept, len(prep.dept_names), origin, design, cfg.ridge)
+    change, profile, _ = ys.department_changes(y, fb.dept, len(prep.dept_names), origin, design, cfg.ridge)
     record = y[:, :origin].max(axis=1)  # highest weekly sales of every product before the plan
 
     def measures(model_forecast: np.ndarray) -> dict:
         """The fold measured as the pipeline measures it: shaped, then compared with the sales of the tested year."""
         in_plan = np.isfinite(model_forecast[:, 0])
         comparable = in_plan & (fb.first <= origin - H)
-        shaped, _ = ys.shape_year(model_forecast, y[:, origin - H : origin], in_plan, comparable, fb.dept, change, cfg.copy_weight)
+        shaped, _ = ys.shape_year(model_forecast, y[:, origin - H : origin], in_plan, comparable, fb.dept, change, profile)
         actual, forecast = y[in_plan, origin:], shaped[in_plan]
         a_year, f_year = actual.sum(axis=1), pr.yearly(forecast)
         a_week, f_week = actual.sum(axis=0), forecast.sum(axis=0)
         worst = int(np.argmax(f_year - a_year))
         return {
             "r2_year": pr.r2(a_year, f_year), "wape_year": pr.wape(a_year, f_year),
-            "mape_week_store": pr.mape(a_week, f_week), "year_error_store": abs(f_week.sum() / a_week.sum() - 1),
+            "mape_week_store": pr.mape(a_week, f_week), "r2_week_store": pr.r2(a_week, f_week),
+            "year_error_store": abs(f_week.sum() / a_week.sum() - 1),
             "largest_overforecast": {"product": str(ids[np.flatnonzero(in_plan)[worst]]), "forecast": float(f_year[worst]), "sold": float(a_year[worst])},
         }
 
@@ -93,8 +94,10 @@ def main(m5: Path, res_dir: Path) -> None:
         out["runs"].append(run)
         m, b = run["as_returned"], run["bounded"]
         print(f"sample x{multiple:g}: {run['rows']:,} rows, {run['seconds']} s | as returned: R2 {m['r2_year']:.3f}, error {m['wape_year']:.3f}, "
-              f"weekly store error {m['mape_week_store']:.3f} | bounded ({run['weeks_bounded']} weeks of {run['products_bounded']} products): "
-              f"R2 {b['r2_year']:.3f}, error {b['wape_year']:.3f}, weekly store error {b['mape_week_store']:.3f}", flush=True)
+              f"weekly store error {m['mape_week_store']:.3f}, weekly store R2 {m['r2_week_store']:.3f} | "
+              f"bounded ({run['weeks_bounded']} weeks of {run['products_bounded']} products): "
+              f"R2 {b['r2_year']:.3f}, error {b['wape_year']:.3f}, weekly store error {b['mape_week_store']:.3f}, "
+              f"weekly store R2 {b['r2_week_store']:.3f}", flush=True)
         worst = m["largest_overforecast"]
         print(f"    largest over-forecast as returned: {worst['product']}, {worst['forecast']:,.0f} forecast, {worst['sold']:,.0f} sold", flush=True)
         (res_dir / "sample_size.json").write_text(json.dumps(out, indent=1), encoding="utf-8")

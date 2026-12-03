@@ -73,6 +73,11 @@ def whole(value: float) -> float:
     return float(math.floor(value + 0.5))  # JavaScript's Math.round
 
 
+def percents(text: str) -> list[float]:
+    """Every percentage printed in a text, in either language, with its sign."""
+    return [float(x.replace("−", "-").replace(",", ".")) for x in re.findall(r"([−-]?\d+(?:[.,]\d+)?)%", text)]
+
+
 class Checks:
     def __init__(self) -> None:
         self.n, self.failed = 0, []
@@ -244,6 +249,72 @@ def main(page_path: Path, results_path: Path) -> bool:
                     box = page.locator("#drawer").bounding_box()
                     c.ok(f"{lang}: {group}.{name} fits the screen", box["x"] >= 0 and box["x"] + box["width"] <= 1440 + 1)
                     close(page)
+            print(f"Language {lang}: the lines of the weekly shape, the months, the measures")
+            shape, year, monthly = R["model"]["shape"], R["model"]["products"]["year"], R["model"]["products"]["month"]
+            lines, choice, memory, folds = shape["comparison"], shape["comparison"]["choice"], shape["residual"], R["model"]["folds"]
+            page.evaluate("MAGAZYN.METHOD.shape()")
+            page.wait_for_selector("#drawer.on")
+            order = ("model", "copy_plain", "copy", "season", "pair", "plan", "hindsight")
+            c.eq(f"{lang}: shape: one row per line of the comparison", page.locator("#lines tbody tr").count(), len(order))
+            for j, name in enumerate(order):
+                cells = page.locator(f"#lines tbody tr:nth-child({j + 1}) td").all_inner_texts()
+                c.eq(f"{lang}: shape: {name}, mean weekly error and R2", percents(cells[1]) + percents(cells[2]), [lines[name]["mape"] * 100, lines[name]["r2"] * 100], tol=0.051)
+            c.ok(f"{lang}: shape: the plan line has the smallest error and the largest R2 of the forecasts",
+                 all(lines["plan"]["mape"] < lines[k]["mape"] and lines["plan"]["r2"] > lines[k]["r2"] for k in ("model", "copy_plain", "copy", "season", "pair")))
+            c.ok(f"{lang}: shape: hindsight is the limit, not a forecast: above the plan line in every test",
+                 all(h > f for h, f in zip(lines["hindsight"]["r2_folds"], lines["plan"]["r2_folds"])))
+            paragraphs = page.locator("#drBody > p").all_inner_texts()
+            chosen = next(t for t in paragraphs if t.startswith("Jak wybrano" if lang == "pl" else "How the make-up"))
+            pairs = [(choice["before"][key], choice["after"][key]) for key in ("chosen", "confirmed", "last")]
+            c.eq(f"{lang}: shape: the choice, R2 before and after on the older tests, the later tests and the last test", percents(chosen), [100 * v for pair in pairs for v in pair], tol=0.051)
+            rose, fell = ("wzrosło", "spadło") if lang == "pl" else ("rose", "fell")
+            c.eq(f"{lang}: shape: the words of the choice follow the numbers", re.findall(f"{rose}|{fell}", chosen), [rose if after > before else fell for before, after in pairs])
+            c.ok(f"{lang}: shape: the last test shares no week with the tests of the choice, and the panel says so",
+                 folds[-1]["origin"] >= folds[choice["folds"] - 1]["origin"] + 52 and ("żadnego wspólnego tygodnia" if lang == "pl" else "shares no week") in chosen)
+            c.ok(f"{lang}: shape: the choice names the first and the last plan of the older tests and the last test",
+                 all(shown_date(folds[k]["plan_start"], lang) in chosen.replace("\u00a0", " ") for k in (0, choice["folds"] - 1, len(folds) - 1)), chosen[:160])
+            limit = next(t for t in paragraphs if t.startswith("Granica" if lang == "pl" else "The limit"))
+            c.eq(f"{lang}: shape: the limit of hindsight and what season and calendar explain", percents(limit), [100 * lines["hindsight"]["r2"], 100 * lines["hindsight"]["mape"], 100 * memory["r2"]], tol=0.051)
+            c.ok(f"{lang}: shape: correlation of what is left with the week before and with the same week a year earlier",
+                 all(page.evaluate("x => MAGAZYN.F.dec(x, 2)", memory["autocorrelation"][lag]) in limit for lag in ("1", "52")), limit[-260:])
+            close(page)
+            page.evaluate("MAGAZYN.INFO.future()")
+            page.wait_for_selector("#drawer.on")
+            told = page.inner_text("#drBody")
+            c.ok(f"{lang}: the client is told what the tests said about the average of the three views",
+                 ("lepiej niż każde" if lang == "pl" else "better than each") in told and page.evaluate("x => MAGAZYN.F.pct(x, 1)", lines["plan"]["mape"]) in told)
+            close(page)
+            page.evaluate("MAGAZYN.METHOD.accuracy()")
+            page.wait_for_selector("#drawer.on")
+            want = [(monthly["train_all"]["r2"], monthly["train_all"]["wape"]), (monthly["train"]["r2"], monthly["train"]["wape"]), (monthly["test"]["r2"], monthly["test"]["wape"]),
+                    (monthly["comparable"]["model_r2"], monthly["comparable"]["model_wape"]), (monthly["comparable"]["last_year_r2"], monthly["comparable"]["last_year_wape"])]
+            c.eq(f"{lang}: accuracy: rows of the monthly table", page.locator("#monthAccuracy tbody tr").count(), len(want))
+            for j, pair in enumerate(want):
+                cells = page.locator(f"#monthAccuracy tbody tr:nth-child({j + 1}) td").all_inner_texts()
+                c.eq(f"{lang}: accuracy: months, row {j + 1}, R2 and weighted error", percents(cells[1]) + percents(cells[2]), [100 * pair[0], 100 * pair[1]], tol=0.051)
+            paragraphs = page.locator("#drBody > p").all_inner_texts()
+            last = next(t for t in paragraphs if t.startswith("Wobec zamawiania" if lang == "pl" else "Against ordering"))
+            c.eq(f"{lang}: accuracy: the plan and ordering as last year, and the share of its squared error removed", percents(last),
+                 [100 * year["comparable"]["model_r2"], 100 * year["comparable"]["last_year_r2"], 100 * year["comparable"]["r2_against_last_year"]], tol=0.051)
+            weeks_r2 = percents(next(t for t in paragraphs if t.startswith("R² tygodni sklepu" if lang == "pl" else "R² of the store")))
+            scope_acc = R["scopes"]["store"]["accuracy"]
+            by_dept = [R["scopes"][k]["accuracy"]["test"]["r2"] for k in d["dept_names"]]
+            c.eq(f"{lang}: accuracy: R2 of the store's weeks a year ahead: training (whole past, test years), test and its range", weeks_r2[:5],
+                 [100 * v for v in (scope_acc["train_all"]["r2"], scope_acc["train"]["r2"], scope_acc["test"]["r2"], *scope_acc["test"]["r2_range"])], tol=0.051)
+            c.eq(f"{lang}: accuracy: the same R2 in single departments, smallest and largest", weeks_r2[5:], [100 * min(by_dept), 100 * max(by_dept)], tol=0.51)
+            covered = folds[-1]["origin"] + 52 - folds[0]["origin"]
+            overlap = next(t for t in paragraphs if t.startswith("Testy nachodzą" if lang == "pl" else "The tests overlap"))
+            c.ok(f"{lang}: accuracy: the tests overlap and cover {covered} different weeks", str(covered) in overlap and str(len(folds) * 52) in overlap, overlap[:140])
+            against = percents(page.inner_text("#drBody .term[data-term=r2base] .here"))
+            c.eq(f"{lang}: measures: R2 against ordering as last year, year and month", against, [100 * year["comparable"]["r2_against_last_year"], 100 * monthly["comparable"]["r2_against_last_year"]], tol=0.051)
+            close(page)
+            page.evaluate("MAGAZYN.METHOD.months()")
+            page.wait_for_selector("#drawer.on")
+            told = page.locator("#drBody ul.dots").last.inner_text()
+            c.eq(f"{lang}: the purchase list: accuracy of the months in the tests", percents(told)[:5],
+                 [100 * monthly["train_all"]["r2"], 100 * monthly["test"]["r2"], 100 * monthly["comparable"]["model_r2"], 100 * monthly["comparable"]["last_year_r2"],
+                  100 * monthly["comparable"]["r2_against_last_year"]], tol=0.051)
+            close(page)
             c.ok(f"{lang}: no errors in the console", errors == [], str(errors[:3]))
             ctx.close()
 
@@ -281,6 +352,24 @@ def main(page_path: Path, results_path: Path) -> bool:
         c.eq("future: holidays in another week", page.locator("#moves tbody tr").count(), sum(1 for m in R["calendar"]["moves"] if m["shift"]))
         snap = {k: R["scopes"][k]["effects"]["snap_week"] for k in ["store", *d["dept_names"]]}
         c.eq("future: SNAP effects, largest first", [number(t) for t in page.locator("#snap .meter span:last-child").all_inner_texts()], [whole(v * 100) + 0.0 for v in sorted(snap.values(), reverse=True)])
+        page.click("#parts")
+        used = dict(zip(d["dept_names"], R["model"]["shape"]["members_used"]))
+        for scope in ["store", *d["dept_names"]]:
+            page.select_option("#scope", scope)
+            drawn = [page.get_attribute(f"#yearPlot path.{cls}", "d") for cls in ("l-a", "l-b", "l-c", "l-plan")]
+            c.ok(f"future {scope}: last year on the new calendar, the model, the typical year and the plan, 52 weeks each, no break",
+                 all(line.count("M") == 1 and line.count("L") == 51 and "NaN" not in line for line in drawn))
+            S = R["scopes"][scope]
+            parts = np.array([S["model"], S["copy"], S["season"]], dtype=float)
+            if scope != "store":  # a forecast a department does not have is published as the model's curve
+                k = used[scope]
+                c.ok(f"future {scope}: the plan line is the mean of the {k} forecasts the department has",
+                     np.allclose(S["plan"], (parts.sum(axis=0) - (3 - k) * parts[0]) / k, atol=0.11))
+            c.ok(f"future {scope}: every line keeps the model's yearly total", np.allclose(parts.sum(axis=1), np.sum(S["plan"]), rtol=2e-4))
+        c.eq("future: the legend names the plan, last year, the band and the three forecasts", page.locator("#view .legend span").count(), 6)
+        c.ok("future: the store's plan line is the mean of the three (every department has all three)",
+             set(used.values()) == {3} and np.allclose(R["scopes"]["store"]["plan"], np.mean([R["scopes"]["store"][k] for k in ("model", "copy", "season")], axis=0), atol=0.11 * len(used)))
+        page.click("#parts")
         for scope in ["store", *d["dept_names"]]:
             page.select_option("#scope", scope)
             c.eq(f"future {scope}: triangles mark the changed weeks", page.locator("#yearPlot path.up, #yearPlot path.down").count(), int((np.abs(np.array(R["scopes"][scope]["change"]) - 1) >= 0.01).sum()))
@@ -337,8 +426,13 @@ def main(page_path: Path, results_path: Path) -> bool:
         go(page, "method")
         cmp_ = year["comparable"]
         seen = year["train_all"], acc["train_all"]  # training: the final model on every year of the past
+        monthly = R["model"]["products"]["month"]
         want = [[seen[0]["r2"], year["test"]["r2"], None], [None, cmp_["model_r2"], cmp_["last_year_r2"]], [seen[0]["wape"], year["test"]["wape"], None],
-                [None, cmp_["model_wape"], cmp_["last_year_wape"]], [seen[1]["mape"], acc["test"]["mape"], None], [seen[1]["year_error"], acc["test"]["year_error"], None]]
+                [None, cmp_["model_wape"], cmp_["last_year_wape"]],
+                [monthly["train_all"]["r2"], monthly["test"]["r2"], None], [None, monthly["comparable"]["model_r2"], monthly["comparable"]["last_year_r2"]],
+                [seen[1]["r2"], acc["test"]["r2"], None],
+                [seen[1]["mape"], acc["test"]["mape"], None], [seen[1]["year_error"], acc["test"]["year_error"], None]]
+        c.eq("accuracy table: rows", page.locator("#accTable tbody tr").count(), len(want))
         for r, row in enumerate(want):
             cells = page.locator(f"#accTable tbody tr:nth-child({r + 1}) td").all_inner_texts()[1:]
             for got, value in zip(cells, row):
@@ -376,8 +470,13 @@ def main(page_path: Path, results_path: Path) -> bool:
         c.ok("model: the bound on weekly forecasts is reported with its counts", digits(str(guard["test"]["of_weeks"])) in digits(page.inner_text("#equations [data-eq=model] .where")))
         c.eq("measures: every term explained", page.locator("#glossary .term").count(), page.evaluate("Object.keys(MAGAZYN.GLOSSARY).length"))
         here = page.inner_text("#glossary .term[data-term=r2] .here")
-        c.eq("measures: R2 of training, test and fit", [float(x.replace(",", ".")) for x in re.findall(r"(\d+[.,]\d)%", here)],
-             [round(year["train_all"]["r2"] * 100, 1), round(year["test"]["r2"] * 100, 1), round(R["scopes"]["store"]["fit"]["r2"] * 100, 1)], tol=0.051)
+        c.eq("measures: R2 of the year and of the month (training, test), of the fit and of the store's weeks a year ahead", percents(here),
+             [100 * v for v in (year["train_all"]["r2"], year["test"]["r2"], monthly["train_all"]["r2"], monthly["test"]["r2"], R["scopes"]["store"]["fit"]["r2"], acc["test"]["r2"])], tol=0.051)
+        note = page.inner_text("#glossary .term[data-term=r2] .note")
+        c.eq("measures: the room a weekly forecast has, its error and the limit of season and calendar", percents(note),
+             [100 * acc["test"]["spread"], 100 * acc["test"]["mape"], 100 * R["model"]["shape"]["comparison"]["hindsight"]["r2"]], tol=0.051)
+        shown = [percents(t)[0] for t in page.locator("#accuracy .facts b").all_inner_texts()]
+        c.eq("method: the facts above the charts", shown, [100 * v for v in (year["test"]["r2"], year["test"]["wape"], monthly["test"]["r2"], acc["test"]["r2"], acc["test"]["mape"], acc["test"]["year_error"])], tol=0.051)
         for target in page.eval_on_selector_all("#jumps button", "els => els.map(e => e.dataset.jump)"):
             c.eq(f"method: the link '{target}' has its section", page.locator(f"#{target}").count(), 1)
         page.evaluate("MAGAZYN.METHOD.accuracy()")

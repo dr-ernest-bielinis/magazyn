@@ -11,12 +11,17 @@ lies between them and the app is written again here, in its own words:
     bound on forecasts      no weekly forecast above a multiple of the product's highest week so far
     calendar                SNAP days, closed days and events of every week against the calendar file
     calendar effects        the ridge regression per department and the change of the plan year's calendar
-    weekly shape            last year's weeks on the new calendar, averaged with the model, products scaled
+    weekly shape            the model's curve, last year's weeks on the new calendar and the season line
+                            (the regression's own forecast), averaged; products scaled to the line
+    lines of the shape      every forecast of the shape alone, the mean of two, the mean of three and the
+                            season line of hindsight on the store's tested weeks; how the choice was made;
+                            what season and calendar leave unexplained
     order plan              yearly sums, rounding rule, tolerance, segments (ABC and demand pattern)
     spread of demand        ratio actual / forecast on the test folds, by forecast size
     money                   expected units gained and stock avoided, margin, totals; the check on the folds
-    accuracy                R2 and errors of the yearly quantity per product, weekly and yearly store sales,
-                            on the test folds and, for the final model, on every year of the past
+    accuracy                R2 and errors of the yearly and of the monthly quantity per product, also against
+                            ordering as last year; weekly and yearly store sales; on the test folds and, for
+                            the final model, on every year of the past
     the fit                 the final model's one-week-ahead values against the sales of the whole past,
                             and the count of its training rows
 
@@ -240,20 +245,34 @@ def main(m5: Path, res_dir: Path) -> bool:
             cols.append((rel == lead).astype(float)); shrunk.append(1.0); is_cal.append(True)
     D, shrunk, is_cal = np.column_stack(cols), np.array(shrunk), np.array(is_cal)
     rep.check("columns of the calendar regression", D.shape[1], R["model"]["shape"]["columns"])
-    ridge, weight = R["model"]["shape"]["ridge"], R["model"]["shape"]["weight"]
+    ridge = R["model"]["shape"]["ridge"]
+    rep.check("forecasts averaged into the plan line", " ".join(R["model"]["shape"]["members"]), "model copy season")
 
-    def effects(series: np.ndarray, upto: int):
-        """Ridge fit on the weeks before `upto`: log sales relative to the centred 52-week mean."""
+    def regression(series: np.ndarray, upto: int):
+        """Ridge fit on the weeks before `upto`: log sales relative to the centred 52-week mean. Also the weeks used and their targets."""
         rows, target = [], []
         for t in range(26, upto - 26):
             centre = series[t - 26 : t + 26].mean()
             if series[t] > 0 and centre > 0:
                 rows.append(t); target.append(math.log(series[t]) - math.log(centre))
         if len(rows) < R["model"]["shape"]["min_weeks"]:
-            return None
+            return None, rows, np.array(target)
         A = np.column_stack([np.ones(len(rows)), D[rows]])
         penalty = np.diag(np.r_[0.0, shrunk]) * ridge
-        return np.linalg.solve(A.T @ A + penalty, A.T @ np.array(target))
+        return np.linalg.solve(A.T @ A + penalty, A.T @ np.array(target)), rows, np.array(target)
+
+    def effects(series: np.ndarray, upto: int):
+        return regression(series, upto)[0]
+
+    def season_of(beta, o: int):
+        """Shares of the 52 weeks after `o` in their year by season curve and calendar alone; None without a regression."""
+        if beta is None:
+            return None
+        height = np.exp(D[o : o + H] @ beta[1:])
+        return height / height.sum()
+
+    # the regression of every department on all weeks of the data: what hindsight would know (never used for a forecast)
+    known = [effects(weekly[dept == j].sum(axis=0), T) for j in range(len(depts))]
 
     def change_of(beta, o: int) -> np.ndarray:
         if beta is None:
@@ -261,35 +280,55 @@ def main(m5: Path, res_dir: Path) -> bool:
         effect = D[:, is_cal] @ beta[1:][is_cal]
         return np.exp(effect[o : o + H] - effect[o - H : o])
 
+    LINES = ("model", "copy_plain", "copy", "season", "pair", "plan", "hindsight")
+
     def shaped(model: np.ndarray, o: int, members: np.ndarray):
-        """Product forecasts whose department totals are the mean of the model and of last year on the new calendar."""
+        """Product forecasts whose department totals are the mean of the forecasts the department has:
+        the model's curve, last year's weeks on the new calendar, the season line of the regression."""
         out = np.full(model.shape, np.nan)
-        lines = {"model": np.zeros((len(depts), H)), "copy": np.zeros((len(depts), H)), "plain": np.zeros((len(depts), H)), "change": np.ones((len(depts), H))}
+        lines = {name: np.zeros((len(depts), H)) for name in LINES} | {"change": np.ones((len(depts), H)), "count": [0] * len(depts)}
         full_year = members & (first <= o - H)
         for j in range(len(depts)):
             m = members & (dept == j)
             if not m.any():
                 continue
-            change = change_of(effects(weekly[dept == j][:, :o].sum(axis=0), o), o)
+            beta = effects(weekly[dept == j][:, :o].sum(axis=0), o)
+            change = change_of(beta, o)
             old, young = m & full_year, m & ~full_year
             g = model[m].sum(axis=0)
-            copy, plain = g.copy(), g.copy()
+            averaged = [g]
+            copy, plain, season, hindsight = g.copy(), g.copy(), g.copy(), g.copy()
             if old.any() and weekly[old, o - H : o].sum() > 0:
                 last = weekly[old, o - H : o].sum(axis=0)
                 copy = last * change * model[old].sum() / (last * change).sum() + model[young].sum(axis=0)
                 plain = last * model[old].sum() / last.sum() + model[young].sum(axis=0)
-            line = (1 - weight) * g + weight * copy
+                averaged.append(copy)
+            shares = season_of(beta, o)
+            if shares is not None and g.sum() > 0:
+                season = g.sum() * shares
+                averaged.append(season)
+            if known[j] is not None and g.sum() > 0:
+                hindsight = g.sum() * season_of(known[j], o)
+            line = sum(averaged) / len(averaged)
             out[m] = model[m] * (line / g)
-            lines["model"][j], lines["copy"][j], lines["plain"][j], lines["change"][j] = g, copy, plain, change
+            for name, value in (("model", g), ("copy_plain", plain), ("copy", copy), ("season", season), ("pair", (g + copy) / 2),
+                                ("plan", line), ("hindsight", hindsight), ("change", change)):
+                lines[name][j] = value
+            lines["count"][j] = len(averaged)
         return out, lines
 
     future, L = shaped(fc["future"], T, in_plan)
     for j, name in enumerate(depts):
         S = R["scopes"][name]
         rep.same(f"{name}: calendar change of the 52 plan weeks", L["change"][j], S["change"], tol=0.00006)
-        rep.same(f"{name}: model line, copy of last year and plan line", np.r_[L["model"][j], L["copy"][j], future[in_plan & (dept == j)].sum(axis=0)], S["model"] + S["copy"] + S["plan"], tol=0.051)
+        rep.same(f"{name}: model line, copy of last year, season line and plan line",
+                 np.r_[L["model"][j], L["copy"][j], L["season"][j], future[in_plan & (dept == j)].sum(axis=0)], S["model"] + S["copy"] + S["season"] + S["plan"], tol=0.051)
+    rep.check("forecasts in the plan line of every department", str(L["count"]), str(R["model"]["shape"]["members_used"]))
+    gaps = [abs(L[name][j].sum() / L["model"][j].sum() - 1) for name in ("copy", "season", "plan") for j in range(len(depts)) if L["count"][j]]
+    rep.same("every line of the plan year keeps the model's yearly total (relative gap)", gaps, [0.0] * len(gaps), tol=1e-9)
     S = R["scopes"]["store"]
     rep.same("store: plan line", future[in_plan].sum(axis=0), S["plan"], tol=0.051)
+    rep.same("store: model line, copy of last year and season line", np.r_[L["model"].sum(axis=0), L["copy"].sum(axis=0), L["season"].sum(axis=0)], S["model"] + S["copy"] + S["season"], tol=0.051 * len(depts))
     rep.same("store: last year's weeks of the planned products", weekly[in_plan, T - H :].sum(axis=0), S["last_year"])
     rep.same("store: weekly sales of the whole past", weekly.sum(axis=0), S["history"])
     last_w = np.array([weekly[comparable & (dept == j), T - H :].sum(axis=0) for j in range(len(depts))])
@@ -389,15 +428,21 @@ def main(m5: Path, res_dir: Path) -> bool:
 
     # ---- the plan by calendar month ------------------------------------------------------------------
     print("The plan by month")
-    month_keys, days = [], []
-    for w in range(H):
-        for k in range(7):
-            day_ = plan_start + dt.timedelta(days=7 * w + k)
-            key = f"{day_.year}-{day_.month:02d}"
-            if key not in month_keys:
-                month_keys.append(key)
-                days.append([0] * H)
-            days[month_keys.index(key)][w] += 1
+
+    def calendar_months(start: dt.date):
+        """The calendar months of the 52 weeks from `start`, and how many days of every week fall in each."""
+        keys, table = [], []
+        for w in range(H):
+            for k in range(7):
+                day_ = start + dt.timedelta(days=7 * w + k)
+                key = f"{day_.year}-{day_.month:02d}"
+                if key not in keys:
+                    keys.append(key)
+                    table.append([0] * H)
+                table[keys.index(key)][w] += 1
+        return keys, table
+
+    month_keys, days = calendar_months(plan_start)
 
     def by_month(total: int, shape: list[int]) -> list[int]:
         """Whole units per month that add up to `total`: the whole parts first, then the largest remainders."""
@@ -426,7 +471,16 @@ def main(m5: Path, res_dir: Path) -> bool:
     # ---- accuracy ---------------------------------------------------------------------------------
     print("Accuracy")
     A, Ft, Fg, Bl, full = [], [], [], [], []
-    store = {"mape": [], "seen": [], "year": [], "spread": [], "ratios": [[] for _ in range(4)], "model": [], "copy": [], "plain": []}
+    Am, Fm, Gm, Bm, fullm, month_store = [], [], [], [], [], []
+    store = {"mape": [], "seen": [], "year": [], "spread": [], "ratios": [[] for _ in range(4)], "r2": [], "seen_r2": []}
+    line_err = {name: [] for name in LINES}  # per test: (mean weekly error, R2) of every line of the shape, summed over the departments
+    dept_r2 = [[] for _ in depts]
+
+    def to_months(values: np.ndarray, o: int) -> np.ndarray:
+        """Weekly values of the year from week `o` laid out over its calendar months: a week counts by its days in the month."""
+        table = np.array(calendar_months(first_day + dt.timedelta(days=7 * o))[1], dtype=float)
+        return values @ (table.T / 7)
+
     for k, o in enumerate(origins):
         ok = np.isfinite(test[k][0][:, 0])
         a = weekly[ok, o : o + H].sum(axis=1)
@@ -435,22 +489,35 @@ def main(m5: Path, res_dir: Path) -> bool:
         rep.check(f"test {k + 1} (plan from week {o + 1}): R2 of the yearly quantity per product", r2(a, Ft[-1]), fold["r2"])
         aw, fw, gw = weekly[ok, o : o + H].sum(axis=0), test[k][0][ok].sum(axis=0), train[k][ok].sum(axis=0)
         store["mape"].append(mape(aw, fw)); store["seen"].append(mape(aw, gw)); store["year"].append(abs(fw.sum() / aw.sum() - 1))
+        store["r2"].append(r2(aw, fw)); store["seen_r2"].append(r2(aw, gw))
         store["spread"].append(math.sqrt(sum((v - aw.mean()) ** 2 for v in aw) / len(aw)) / aw.mean())
-        for name in ("model", "copy", "plain"):
-            store[name].append(mape(aw, test[k][1][name].sum(axis=0)))
+        for name in LINES:
+            line_err[name].append((mape(aw, test[k][1][name].sum(axis=0)), r2(aw, test[k][1][name].sum(axis=0))))
         for quarter in range(4):
             store["ratios"][quarter].extend((aw / fw)[13 * quarter : 13 * quarter + 13])
+        for j in range(len(depts)):
+            mine = ok & (dept == j)
+            dept_r2[j].append(r2(weekly[mine, o : o + H].sum(axis=0), test[k][0][mine].sum(axis=0)))
+        # the same year by calendar month, as the purchase list lays out the plan
+        am, fm = to_months(weekly[ok, o : o + H], o), to_months(test[k][0][ok], o)
+        Am.append(am.ravel()); Fm.append(fm.ravel()); Gm.append(to_months(train[k][ok], o).ravel()); Bm.append(to_months(weekly[ok, o - H : o], o).ravel())
+        fullm.append(np.repeat(first[ok] <= o - H, am.shape[1]))
+        month_store.append(mape(am.sum(axis=0), fm.sum(axis=0)))
     # the final model on every year of the past: the earlier start weeks, which no fold tests, and the fold start weeks
-    A_all, G_all, seen_mape, seen_year = list(A), list(Fg), list(store["seen"]), []
+    A_all, G_all, seen_mape, seen_year, seen_fit = list(A), list(Fg), list(store["seen"]), [], list(store["seen_r2"])
     for k, o in enumerate(origins):
         ok = np.isfinite(test[k][0][:, 0])
         seen_year.append(abs(train[k][ok].sum() / weekly[ok, o : o + H].sum() - 1))
+    Am_all, Gm_all = list(Am), list(Gm)
     for k, o in enumerate(early):
         ok = np.isfinite(train_early[k][:, 0])
         A_all.append(weekly[ok, o : o + H].sum(axis=1)); G_all.append(yearly(train_early[k][ok]))
         aw, gw = weekly[ok, o : o + H].sum(axis=0), train_early[k][ok].sum(axis=0)
-        seen_mape.append(mape(aw, gw)); seen_year.append(abs(gw.sum() / aw.sum() - 1))
+        seen_mape.append(mape(aw, gw)); seen_year.append(abs(gw.sum() / aw.sum() - 1)); seen_fit.append(r2(aw, gw))
+        Am_all.append(to_months(weekly[ok, o : o + H], o).ravel()); Gm_all.append(to_months(train_early[k][ok], o).ravel())
     A_all, G_all = np.concatenate(A_all), np.concatenate(G_all)
+    Am_all, Gm_all = np.concatenate(Am_all), np.concatenate(Gm_all)
+    Am, Fm, Gm, Bm, fullm = (np.concatenate(v) for v in (Am, Fm, Gm, Bm, fullm))
     A, Ft, Fg, Bl, full = (np.concatenate(v) for v in (A, Ft, Fg, Bl, full))
     year = R["model"]["products"]["year"]
     rep.check("yearly quantity per product, R2, training on the whole past", r2(A_all, G_all), year["train_all"]["r2"])
@@ -458,6 +525,7 @@ def main(m5: Path, res_dir: Path) -> bool:
     rep.check("product-years the final model planned on the whole past", len(A_all), year["train_all"]["n"])
     rep.check("weekly store sales, mean error, training on the whole past", float(np.mean(seen_mape)), R["scopes"]["store"]["accuracy"]["train_all"]["mape"])
     rep.check("yearly store sales, error, training on the whole past", float(np.mean(seen_year)), R["scopes"]["store"]["accuracy"]["train_all"]["year_error"])
+    rep.check("weekly store sales, R2 within the year, training on the whole past", float(np.mean(seen_fit)), R["scopes"]["store"]["accuracy"]["train_all"]["r2"])
     rep.check("yearly quantity per product, R2, test", r2(A, Ft), year["test"]["r2"])
     rep.check("yearly quantity per product, R2, training", r2(A, Fg), year["train"]["r2"])
     rep.check("yearly quantity per product, weighted error, test", wape(A, Ft), year["test"]["wape"])
@@ -467,15 +535,69 @@ def main(m5: Path, res_dir: Path) -> bool:
     rep.check("products with a full year: R2 of ordering as last year", r2(A[full], Bl[full]), year["comparable"]["last_year_r2"])
     rep.check("products with a full year: error of the model", wape(A[full], Ft[full]), year["comparable"]["model_wape"])
     rep.check("products with a full year: error of ordering as last year", wape(A[full], Bl[full]), year["comparable"]["last_year_wape"])
+
+    def against(actual, forecast, reference) -> float:
+        """The share of the squared error of a reference forecast that the forecast removes."""
+        return 1 - float(((actual - forecast) ** 2).sum()) / float(((actual - reference) ** 2).sum())
+
+    rep.check("products with a full year: R2 of the plan against ordering as last year", against(A[full], Ft[full], Bl[full]), year["comparable"]["r2_against_last_year"])
+    month = R["model"]["products"]["month"]
+    rep.check("tested product-months", len(Am), month["test"]["n"])
+    rep.check("monthly quantity per product, R2, test", r2(Am, Fm), month["test"]["r2"])
+    rep.check("monthly quantity per product, weighted error, test", wape(Am, Fm), month["test"]["wape"])
+    rep.check("monthly quantity per product, R2, training on the test years", r2(Am, Gm), month["train"]["r2"])
+    rep.check("monthly quantity per product, weighted error, training on the test years", wape(Am, Gm), month["train"]["wape"])
+    rep.check("product-months the final model planned on the whole past", len(Am_all), month["train_all"]["n"])
+    rep.check("monthly quantity per product, R2, training on the whole past", r2(Am_all, Gm_all), month["train_all"]["r2"])
+    rep.check("monthly quantity per product, weighted error, training on the whole past", wape(Am_all, Gm_all), month["train_all"]["wape"])
+    rep.check("product-months of products with a full year", int(fullm.sum()), month["comparable"]["n"])
+    rep.check("months, products with a full year: R2 of the model", r2(Am[fullm], Fm[fullm]), month["comparable"]["model_r2"])
+    rep.check("months, products with a full year: R2 of the same months a year earlier", r2(Am[fullm], Bm[fullm]), month["comparable"]["last_year_r2"])
+    rep.check("months, products with a full year: error of the model", wape(Am[fullm], Fm[fullm]), month["comparable"]["model_wape"])
+    rep.check("months, products with a full year: error of the same months a year earlier", wape(Am[fullm], Bm[fullm]), month["comparable"]["last_year_wape"])
+    rep.check("months, products with a full year: R2 of the plan against the same months a year earlier", against(Am[fullm], Fm[fullm], Bm[fullm]), month["comparable"]["r2_against_last_year"])
+    rep.check("monthly store sales, mean error, test", float(np.mean(month_store)), month["store"]["mape"])
+    rep.same("monthly store sales, smallest and largest error of a test", [min(month_store), max(month_store)], month["store"]["mape_range"], tol=1e-9)
     acc = R["scopes"]["store"]["accuracy"]
     rep.check("weekly store sales, mean error, test", float(np.mean(store["mape"])), acc["test"]["mape"])
     rep.check("weekly store sales, mean error, training", float(np.mean(store["seen"])), acc["train"]["mape"])
     rep.check("yearly store sales, error, test", float(np.mean(store["year"])), acc["test"]["year_error"])
     rep.check("weekly store sales, spread of the weeks around their yearly mean", float(np.mean(store["spread"])), acc["test"]["spread"])
+    rep.check("weekly store sales, R2 within the tested year, test", float(np.mean(store["r2"])), acc["test"]["r2"])
+    rep.same("weekly store sales, smallest and largest R2 of a test", [min(store["r2"]), max(store["r2"])], acc["test"]["r2_range"], tol=1e-9)
+    rep.check("weekly store sales, R2 within the tested year, training on the test years", float(np.mean(store["seen_r2"])), acc["train"]["r2"])
+    rep.same("weekly sales of every department, R2 within the tested year, test", [float(np.mean(v)) for v in dept_r2],
+             [R["scopes"][name]["accuracy"]["test"]["r2"] for name in depts], tol=1e-9)
+    # the lines of the weekly shape on the store's tested weeks: each forecast alone, the mean of two, the mean of three, hindsight
     cmp_ = R["model"]["shape"]["comparison"]
-    rep.check("weekly store sales, the model alone", float(np.mean(store["model"])), cmp_["model"]["mape"])
-    rep.check("weekly store sales, last year on the new calendar", float(np.mean(store["copy"])), cmp_["copy"]["mape"])
-    rep.check("weekly store sales, last year on the old calendar", float(np.mean(store["plain"])), cmp_["copy_plain"]["mape"])
+    said = {"model": "the model alone", "copy_plain": "last year on the old calendar", "copy": "last year on the new calendar", "season": "the season line",
+            "pair": "the mean of the model and the copy", "plan": "the plan line, the mean of the three", "hindsight": "the season line of hindsight"}
+    for name in LINES:
+        errs, fits = [e for e, _ in line_err[name]], [f for _, f in line_err[name]]
+        rep.check(f"weekly store sales, {said[name]}: mean error", float(np.mean(errs)), cmp_[name]["mape"])
+        rep.check(f"weekly store sales, {said[name]}: R2", float(np.mean(fits)), cmp_[name]["r2"])
+        rep.same(f"weekly store sales, {said[name]}: error and R2 of every test", errs + fits, cmp_[name]["mape_folds"] + cmp_[name]["r2_folds"], tol=1e-9)
+    rep.same("the plan line of the comparison is the forecast of the tests", [f for _, f in line_err["plan"]], store["r2"], tol=1e-12)
+    # how the make-up of the plan line was chosen: the older half of the tests; the later half and the last test show its worth
+    half, choice = len(origins) // 2, cmp_["choice"]
+    rep.check("tests the choice was made on (start weeks)", str(origins[:half]), str(choice["origins"]))
+    for key, name in (("before", "pair"), ("after", "plan"), ("hindsight", "hindsight")):
+        fits = [f for _, f in line_err[name]]
+        rep.same(f"choice, {said[name]}: R2 on the tests of the choice, on the later tests, on the last test",
+                 [float(np.mean(fits[:half])), float(np.mean(fits[half:])), fits[-1]], [choice[key][part] for part in ("chosen", "confirmed", "last")], tol=1e-9)
+    rep.check("the last test shares no week with the tests of the choice", "yes" if origins[-1] >= origins[half - 1] + H else "no", "yes")
+    # what season and calendar leave unexplained in the store's weeks, with the regression fitted to all of them
+    beta, rows, target = regression(weekly.sum(axis=0), T)
+    left = target - beta[0] - D[rows] @ beta[1:]
+    deviation = dict(zip(rows, left - left.mean()))
+    total = sum(v * v for v in deviation.values())
+    memory = R["model"]["shape"]["residual"]
+    rep.check("store weeks the season regression is judged on", len(rows), memory["weeks"])
+    rep.check("store weeks: R2 of season and calendar fitted to the whole past", 1 - float((left**2).sum() / ((target - target.mean()) ** 2).sum()), memory["r2"])
+    lags = sorted(int(lag) for lag in memory["autocorrelation"])
+    rep.same(f"what is left: correlation with the week {lags} weeks earlier",
+             [sum(v * deviation[t - lag] for t, v in deviation.items() if t - lag in deviation) / total for lag in lags],
+             [memory["autocorrelation"][str(lag)] for lag in lags], tol=1e-9)
     band = [[float(np.quantile(r, 0.1)), float(np.quantile(r, 0.9))] for r in store["ratios"]]
     rep.same("band of the weekly plan line: quantiles per quarter of the horizon", band, acc["band"], tol=1e-9)
     plan_line = future[in_plan].sum(axis=0)
