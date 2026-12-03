@@ -1,0 +1,285 @@
+{
+ "id": "c8d3c8c1d6",
+ "code": "learner=boosting_poisson;groups=level,assortment,season,climate,events,calendar;line=model,copy,season",
+ "blocked": [],
+ "learner": "boosting_poisson",
+ "groups": [
+  "level",
+  "assortment",
+  "season",
+  "climate",
+  "events",
+  "calendar"
+ ],
+ "line": [
+  "model",
+  "copy",
+  "season"
+ ],
+ "generated": "2026-12-03 13:03",
+ "version": "0.7.0",
+ "software": {
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scikit_learn": "1.9.1"
+ },
+ "data": {
+  "store": "CA_1",
+  "state": "CA",
+  "products": 3049,
+  "weeks": 277,
+  "first_week": "2011-01-29",
+  "last_week_end": "2016-05-20",
+  "plan_start": "2016-05-21",
+  "plan_end": "2017-05-19",
+  "horizon": 52,
+  "files": [
+   {
+    "name": "calendar.csv",
+    "sha256": "d12b5914ef03e66649adf5dd9e996e6602251c22b7a6af8f1f7e3aa12f8860f5"
+   },
+   {
+    "name": "sales_train_evaluation.csv",
+    "sha256": "4b4a47c44c38380d2a9168216fea8c9ff2f31b1ddb772f8a0995952a038b8aa0"
+   },
+   {
+    "name": "sell_prices.csv",
+    "sha256": "9da3ad1f8b8ccacdbdc70612191dd375ec24a4ac6625c24b75b3bc60b0bed2ef"
+   }
+  ]
+ },
+ "model": {
+  "spec": {
+   "learner": "boosting_poisson",
+   "library": "scikit-learn",
+   "version": "1.9.1",
+   "categorical": [
+    "dept",
+    "cat"
+   ],
+   "estimator": "HistGradientBoostingRegressor",
+   "loss": "poisson",
+   "link": "log",
+   "trees": 300,
+   "learning_rate": 0.06,
+   "max_leaf_nodes": 63,
+   "min_samples_leaf": 200,
+   "l2_regularization": 1.0,
+   "max_bins": 255,
+   "max_depth": null,
+   "early_stopping": false,
+   "seed": 20261201
+  },
+  "features": 90,
+  "feature_groups": {
+   "level": 15,
+   "assortment": 4,
+   "season": 24,
+   "climate": 3,
+   "events": 41,
+   "calendar": 3
+  },
+  "groups_available": {
+   "level": 15,
+   "assortment": 4,
+   "season": 24,
+   "climate": 3,
+   "events": 41,
+   "calendar": 3
+  },
+  "importance": {
+   "level": {
+    "product_week": 1.3714224813618001,
+    "store_week": 18.88672605825562
+   },
+   "assortment": {
+    "product_week": 0.028460606652100484,
+    "store_week": 0.4238030816002345
+   },
+   "season": {
+    "product_week": 0.04416039707570607,
+    "store_week": 0.42687261251080777
+   },
+   "climate": {
+    "product_week": -0.0006685735841766016,
+    "store_week": 0.026393866895144003
+   },
+   "events": {
+    "product_week": 0.00017734989054618566,
+    "store_week": -0.007755037310264834
+   },
+   "calendar": {
+    "product_week": 0.0035203072459233375,
+    "store_week": 0.0529054778885889
+   }
+  },
+  "rows": 2347795,
+  "rows_possible": 28337004,
+  "guard": {
+   "factor": 3.0,
+   "plan_weeks": 0,
+   "test_weeks": 92,
+   "test_of_weeks": 1143064
+  },
+  "members_used": [
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3
+  ]
+ },
+ "tests": {
+  "folds": [
+   {
+    "origin": 134,
+    "plan_start": "2013-08-24",
+    "test_end": "2014-08-22",
+    "n": 2449,
+    "year_r2": 0.8729329221892258,
+    "year_wape": 0.2774687181585734,
+    "week_r2": 0.25152225426733243,
+    "week_mape": 0.05639257280227572
+   },
+   {
+    "origin": 147,
+    "plan_start": "2013-11-23",
+    "test_end": "2014-11-21",
+    "n": 2543,
+    "year_r2": 0.8890514758669606,
+    "year_wape": 0.26695873896751254,
+    "week_r2": 0.07025555771226877,
+    "week_mape": 0.04691998253757938
+   },
+   {
+    "origin": 160,
+    "plan_start": "2014-02-22",
+    "test_end": "2015-02-20",
+    "n": 2595,
+    "year_r2": 0.8681222517778274,
+    "year_wape": 0.287766224702952,
+    "week_r2": 0.4850515857602422,
+    "week_mape": 0.03803264499124385
+   },
+   {
+    "origin": 173,
+    "plan_start": "2014-05-24",
+    "test_end": "2015-05-22",
+    "n": 2705,
+    "year_r2": 0.8811423306776818,
+    "year_wape": 0.27259440011234853,
+    "week_r2": 0.43463601154692366,
+    "week_mape": 0.03997075011804434
+   },
+   {
+    "origin": 186,
+    "plan_start": "2014-08-23",
+    "test_end": "2015-08-21",
+    "n": 2834,
+    "year_r2": 0.8665740115202469,
+    "year_wape": 0.2677506930227358,
+    "week_r2": 0.3585481583700523,
+    "week_mape": 0.04251613511733635
+   },
+   {
+    "origin": 199,
+    "plan_start": "2014-11-22",
+    "test_end": "2015-11-20",
+    "n": 2899,
+    "year_r2": 0.874926712684156,
+    "year_wape": 0.26239843293047377,
+    "week_r2": 0.34769185373728395,
+    "week_mape": 0.04166436831631061
+   },
+   {
+    "origin": 212,
+    "plan_start": "2015-02-21",
+    "test_end": "2016-02-19",
+    "n": 2949,
+    "year_r2": 0.8389403168786945,
+    "year_wape": 0.27526539044576587,
+    "week_r2": 0.5703584181040011,
+    "week_mape": 0.03634529295471612
+   },
+   {
+    "origin": 225,
+    "plan_start": "2015-05-23",
+    "test_end": "2016-05-20",
+    "n": 3008,
+    "year_r2": 0.8876886424826967,
+    "year_wape": 0.2658078087453171,
+    "week_r2": 0.49407879956110434,
+    "week_mape": 0.03702770235834721
+   }
+  ],
+  "choice_folds": 4
+ },
+ "accuracy": {
+  "year": {
+   "test_r2": 0.8729276654378613,
+   "test_r2_range": [
+    0.8389403168786945,
+    0.8890514758669606
+   ],
+   "test_wape": 0.2718753204377459,
+   "test_n": 21982,
+   "train_r2": 0.9513183632229499,
+   "train_wape": 0.2181099897174947,
+   "last_year_r2": 0.8314280343042177,
+   "comparable_r2": 0.8723377725756309,
+   "against_last_year": 0.24268411477885954,
+   "choice": {
+    "chosen": 0.8778122451279239,
+    "confirmed": 0.8670324208914486,
+    "last": 0.8876886424826967
+   }
+  },
+  "month": {
+   "test_r2": 0.7479878564775828,
+   "test_wape": 0.41322609899349727,
+   "test_n": 285766,
+   "train_r2": 0.8698864297632818,
+   "last_year_r2": 0.5860794241047016,
+   "comparable_r2": 0.7471738420516755,
+   "against_last_year": 0.3891916162866058
+  },
+  "week": {
+   "test_r2": 0.37651782988240107,
+   "test_r2_range": [
+    0.07025555771226877,
+    0.5703584181040011
+   ],
+   "test_mape": 0.0423586811494817,
+   "train_r2": 0.7218819662259894,
+   "train_mape": 0.033084643589385,
+   "test_year_error": 0.022146123644172278,
+   "train_year_error": 0.007438131904645332,
+   "fit_r2": 0.9650635535760443,
+   "hindsight_r2": 0.5315918967398445,
+   "choice": {
+    "chosen": 0.31036635232169174,
+    "confirmed": 0.4426693074431104,
+    "last": 0.49407879956110434
+   }
+  }
+ },
+ "plan": {
+  "units": 1619596.0,
+  "value": 5229958.78,
+  "last_year_units": 1618605.0,
+  "products": 3048,
+  "less": 920,
+  "more": 1375,
+  "same": 743,
+  "new": 10
+ },
+ "checks": {
+  "verify_plan": {
+   "comparisons": 259,
+   "differences": 0
+  }
+ }
+}

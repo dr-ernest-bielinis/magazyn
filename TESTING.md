@@ -69,6 +69,26 @@ global tests, and a second implementation on the real data.
     "fell", "better than each" and "removes" are chosen by the data in
     `plan.json`; a browser test checks the words against the numbers in both
     languages.
+15. **A calibration is shown only with the stamp of the second
+    implementation.** A record (`results/calibrations/<id>.json`) is an
+    extract of the results of one calibration. `checks/verify_plan.py
+    --record` recomputes those results and the extract, and stamps the record
+    only at zero differences. `magazyn keep` and `magazyn promote` refuse a
+    candidate without the stamp or with a record written for another run, and
+    the workbench refuses to show one. The record of the calibration in use is
+    the one of the run that wrote `plan.json`: measuring the same settings
+    again does not replace it.
+16. **Approaches are compared on the same rows and the same tests.** Every
+    algorithm and every set of variables trains on the same training rows
+    (the sample is seeded by the cutoff, not by the algorithm) and is tested
+    from the same origins. A group of variables that was left out is never
+    shown to the algorithm: a test scrambles the dropped columns and must get
+    the same forecast.
+17. **The client app says nothing it cannot back.** What it says about the
+    model's variables is built from the groups in the results. A calibration
+    whose algorithm or weekly line it has no words and equations for is
+    measured, not published: `planrun.publishable` says so, `magazyn promote`
+    refuses it, and the workflow refuses it before computing anything.
 
 ## Local tests (one module each)
 
@@ -76,7 +96,7 @@ global tests, and a second implementation on the real data.
 |---|---|
 | `tests/test_events.py` | Easter and holiday rules against public dates; all 155 rule-based events of the real M5 calendar (154 to the day, 155 to the week); SNAP rule for three states; weekly calendar of history and plan year |
 | `tests/test_climate.py` | FAO-56 examples 8 and 9; day-length geometry (equinox, equator, hemispheres) |
-| `tests/test_yearmodel.py` | feature shapes and targets; eligibility; no look-ahead in features, training rows and test forecasts; reproducible fit |
+| `tests/test_yearmodel.py` | feature shapes and targets; eligibility; no look-ahead in features, training rows and test forecasts; reproducible fit; the choices of a calibration: a default choice leaves the cache identity as it was, a group left out is never shown to any of the three algorithms, all of them train on the same rows and never forecast below zero; the Poisson regression prepares new rows with what it learned in training only (median, edges, mean, spread, levels) and a fit that does not converge is an error |
 | `tests/test_yearshape.py` | the calendar regression recovers effects planted in a synthetic series on the real calendar; it reads nothing from the future; the calendar change is exactly 1 where the calendar repeats and moves the Christmas closure by one week in 2016; the season line follows the planted season and calendar; the plan line is the mean of the forecasts a department has (three, two or the model alone) and every line keeps the model's yearly total; products add up to the plan line; a two-product case by hand; what the regression leaves is told apart by week and by year, with gaps in the series |
 | `tests/test_orderplan.py` | plan rule and tolerance; realised and expected effects by hand; conservation of units; bands and quantiles of the demand spread; the 80% range holds 80%; the months of the plan year and the days of every week in them; the division of a yearly quantity over months in whole units, by hand, with ties and without a weekly shape |
 | `tests/test_data.py`, `test_segments.py`, `test_metrics.py`, `test_inventory.py`, `test_optimize.py`, `test_bootstrap.py`, `test_forecast.py`, `test_study.py`, `test_stockouts.py` | segments and the modules of the technical analysis |
@@ -87,6 +107,7 @@ global tests, and a second implementation on the real data.
 |---|---|
 | `tests/test_planrun.py` | the plan pipeline end to end on the fixture: complete and finite results, statuses, totals from parts for the store, every department and every segment, the plan rule replayed from the published forecast, scopes add up, the band, the back-test windows, the shape applied the same way to tests, training and plan, no look-ahead in the shape or in any line it is built from; the lines of the weekly shape compared on the tests (each forecast alone, the mean of two, the mean of three, hindsight), the choice on the older half of the tests, what season and calendar leave unexplained; the accuracy by calendar month and the R2 against ordering as last year, recomputed in the test; the bound on forecasts (a runaway forecast is brought down, nothing else is touched, nothing after the origin is read) and its report; the fit of the final model over the whole past, like with like, for the store and every department; training on every year of the past; the count of training rows against the rows the model was really fitted on; the model described as scikit-learn builds it; the calendar of the plan year, the money check; the cache reproduces the run, does not depend on the shape, the bound or the plan rule, and a cache of an earlier version is completed or, when it cannot be reproduced, recomputed; the plan by month rebuilt from the published weekly values with plain whole-number arithmetic, and `plan_months.csv` |
 | `tests/test_planapp.py` | the page is self-contained and cannot be broken by its data; sources and citations match; every event and department has a name in both languages; in a browser: tiles equal the results in both languages, the margin slider rescales the money and travels across views, the header names the store and both periods on every view, the language switch translates every view and panel and is remembered, lists and downloads hold the right products with the right separators, every "?" and "i" has content, charts show the past with the model's line and the future week by week without a break, the back-test runs through its years on one axis, the method view names the model from the results and shows eight equations and every measure in both languages, the table of accuracy gives training and test for the year, the month and the store's weeks, the panel of the weekly shape compares its lines and tells how the line was chosen (numbers and words against the results), the panel of accuracy reports the months, ordering as last year and the overlap of the tests, the formula language builds fractions, sums and scripts and fails loudly on a broken formula, a product's history marks every period without a sale, the segment matrix and its lists, filters, sorting and exports, no layout or console errors; the purchase list: the table of the months, and the Excel workbook downloaded in both languages and read back cell by cell (quantities, markings, the year earlier in grey, formulas and their stored values, the summary, another margin) |
+| `tests/test_workbench.py` | four calibrations of the fixture (the reference, fewer groups of variables, another weekly line, the Poisson regression), each reproduced by `checks/verify_plan.py`: the record is an extract of the results and its means of the tests are right by hand; a group left out is left out of everything published; another line reuses the same forecasts; `promote` and `keep` refuse what was not verified and `promote` what the client app cannot describe; measuring the calibration in use again leaves its record alone; a record of another run or without a stamp is not shown; the comparison sets the candidate against what is published; the page is one file with the styles of the client app and cannot be broken by its data; its sources are the checked ones and every choice has a name in both languages; the workflow runs the same steps in the same order; the commands; in a browser: the whole acceptance of `checks/verify_workbench.py`, and the client app built from the calibration without climate and events says nothing about day length, radiation or FAO-56 in any view or panel, in both languages |
 | `tests/test_pipeline.py`, `tests/test_cli.py` | the technical analysis and the command line end to end |
 
 The browser tests need the `playwright` package and Chrome or Chromium; they
@@ -101,6 +122,13 @@ uv run python checks/verify_plan.py <M5 folder> results # second implementation
 uv run python checks/verify_app.py docs/index.html results/plan.json   # the built app in a browser
 uv run python checks/sample_size.py <M5 folder> results # stress test of the model (about 15 minutes)
 uv run python checks/alternatives.py <M5 folder> results # what else was tried on the tests of the choice (a minute)
+
+# one more calibration, and the workbench
+uv run magazyn calibrate --set "learner=glm_poisson"    # into results/_candidate, with its record
+uv run python checks/verify_plan.py <M5 folder> results/_candidate --cache results/cache --record results/_candidate/record.json
+uv run magazyn keep                                     # file the stamped record (magazyn promote: make it the app's input)
+uv run magazyn workbench                                # docs/pracownia.html from the stamped records
+uv run python checks/verify_workbench.py docs/pracownia.html results
 ```
 
 `checks/verify_plan.py` imports nothing from the package. From the raw CSV
@@ -117,8 +145,12 @@ and every segment, the accuracy of every test by year, by calendar month and
 by week, also against ordering as last year, the training accuracy on every
 year of the past, the band, the back-test, the fit of the final model over
 the whole past for the store and every department, the count of training rows
-and the money check, and compares each of 217 numbers and arrays with
-`plan.json`. It must end with `ALL CHECKS PASSED`.
+and the money check, and compares each of 218 numbers and arrays with
+`plan.json`. The plan line is rebuilt from the forecasts the calibration's
+settings name. With `--record` it also compares 41 values of the record with
+`plan.json`, among them the settings, what keeps the calibration out of the
+client app, and the means of the tests of the choice and of the later tests,
+and stamps the record. It must end with `ALL CHECKS PASSED`.
 
 `checks/verify_app.py` opens the built page in Chrome in both languages and
 compares what the screen shows with `plan.json`: tiles at three margins,
@@ -132,6 +164,17 @@ drawn behind the plan line, the accuracy of the months, the table of the
 months and every cell of the Excel purchase list in both languages, every "i"
 and "?", four widths and both themes: more than 900 checks. It must end with
 `APP CHECKS PASSED`.
+
+`checks/verify_workbench.py` opens the built workbench in Chrome in both
+languages, at two widths and in both themes, and compares it with the records
+on disk and with the calibration named in `plan.json`: the page holds exactly
+the stamped records, measured on the same tests and the same data; one row is
+marked as selected and the tiles show its numbers, training next to test;
+every number of every row; every header sorts; a question narrows the table
+to the approaches that differ in one choice; every record opens; the settings
+the page writes for a dozen choices are written again by the check, together
+with what the client app can take and whether the choice has been measured;
+the address of the run on GitHub. It must end with `WORKBENCH CHECKS PASSED`.
 
 `checks/sample_size.py` is a stress test, not a comparison: it refits the last
 test with half, the same and twice the training sample and writes what came
@@ -170,3 +213,8 @@ on its forecasts.
 | review of the first monthly accuracy numbers | the R2 of the store's monthly totals came out at 96%: it was carried by the lengths of the months (per day the months hardly differ, R2 0.04) | the number is not reported; the store's months get their percentage error only, and a test keeps an R2 out of that block |
 | `checks/alternatives.py` against the first experiments | the experiments behind version 0.6 had built the copy of last year slightly differently from the pipeline and had not tried two harmonics; with the pipeline's own functions two variants score higher than the adopted line on the tests of the choice | the record is the script, not the experiments: it uses the pipeline's functions, must reproduce the numbers of `plan.json`, and the README reports the higher-scoring variants and why they were not taken |
 | the workbook's yearly cost against the plan value at shelf prices | the cost of each row was rounded to the cent, half up; over 39,624 rows this added 51 USD to the year | the cost is kept exact in whole millionths of a dollar; the year now equals the plan value x (1 - margin) to the cent |
+| review before the second calibration existed | `checks/verify_plan.py` took the newest file of the forecast cache, which is the wrong one as soon as two calibrations share the folder | the results name the forecasts they were made from (`meta.forecasts`), and the check reads that file |
+| reading the first comparison of a recalibration | a run with the settings of the calibration in use was set against its own record, so "reproduced" would always have been true | the comparison takes the side "in use now" from the published `plan.json` itself and reports the largest difference |
+| `tests/test_workbench.py` (the client app built from a calibration without climate variables) | the list of literature still named FAO-56, the source of the day-length equations, for a model that was not given day length | the source and the paragraph on climate variables are shown only when the model has the group; the sentence that lists the variables is built from the groups in the results |
+| `tests/test_workbench.py` on the fixture with five tests | the second implementation requires the last test to share no week with the tests of the choice, which five tests cannot give | not relaxed: calibrations are computed with the eight tests of the published plan, and the fixture of the workbench uses eight |
+| screenshots of the workbench | the mark "selected now" stretched across its cell; the column with the rise of the error was cut off | the mark is sized to its text; the first column of a table may wrap |

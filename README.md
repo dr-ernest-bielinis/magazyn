@@ -3,6 +3,7 @@
 [![tests](https://github.com/dr-ernest-bielinis/magazyn/actions/workflows/tests.yml/badge.svg)](https://github.com/dr-ernest-bielinis/magazyn/actions/workflows/tests.yml)
 
 **Open the app: <https://dr-ernest-bielinis.github.io/magazyn/>** (Polish and English, nothing to install).
+**The workbench of the model: <https://dr-ernest-bielinis.github.io/magazyn/pracownia.html>** (which model feeds the app, what else was measured, how to recalibrate it).
 
 An order plan for the next 52 weeks of a Walmart store, product by product and
 week by week, with the answer a buyer asks for: what do I order differently
@@ -38,6 +39,13 @@ The result is one HTML file, the app, in Polish and English:
 Every number has two doors. The **i** circle says what it means for the client
 and lists the products behind it. The **?** shows how it was computed, with
 the equations and the sources.
+
+A second page, the **workbench**, is for the person who calibrates the model:
+the calibration that feeds the app, every other approach measured on the same
+tests (three algorithms, the groups of variables, the make-up of the weekly
+line), and the settings of a new run. A run is started with one click on
+GitHub and replaces the app's input only after it has been approved. See
+[The workbench](#the-workbench-choosing-the-model-and-recalibrating-it).
 
 Everything is free and open: Python, scikit-learn, SciPy. No paid service, no
 API key, no server. The app opens from disk with a double click and can be
@@ -265,6 +273,150 @@ line, because its weeks are scaled by the factors of its department: the plan
 differs from version 0.5 by 500 units in 1.62 million, and the R² of the
 yearly quantities is unchanged at 87.3%.
 
+## The workbench: choosing the model and recalibrating it
+
+![The workbench: the approaches measured, the one in use marked](docs/img/workbench.png)
+
+The app shows one model. The workbench (`docs/pracownia.html`, Polish and
+English) is where that model is chosen. A *calibration* is three choices:
+
+- the **algorithm**: boosted trees with a Poisson loss (the published model),
+  the same trees with a squared error, or a Poisson regression with a ridge
+  penalty (Nelder and Wedderburn 1972; Hoerl and Kennard 1970), which is
+  linear on the log scale and gives every variable one coefficient;
+- the **groups of variables** the algorithm may use: level and trend of the
+  product, price and assortment, season, climate, holidays and events,
+  calendar;
+- the **weekly line**: which of the three forecasts of the weeks it is the
+  mean of.
+
+Every calibration learns from the same training rows and is tested on the
+same eight years. Its record (`results/calibrations/<id>.json`) is an extract
+of its results. It is stamped only after the second implementation has
+reproduced them, and only a stamped record is filed and shown. It has four views:
+the calibration in use, the table of approaches with the one in use marked, a
+form that writes the settings of a new run, and the path of a run with its
+rules.
+
+### What has been measured
+
+The tables are printed by `checks/approaches.py` from the records. R² of the
+year: yearly quantity per product; R² of the weeks: the store's weeks within
+a year. Bold: the calibration in use.
+
+<!-- approaches:start -->
+| Algorithm (all variables, line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
+|---|---:|---:|---:|---:|---:|---:|
+| **boosted trees, Poisson loss** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
+| boosted trees, squared error | 87.5% | 87.8% | 15.0% | 57.6% | 75.2% | 94.8% |
+| Poisson regression, ridge penalty | 86.6% | 86.9% | −50.1% | 4.3% | 74.3% | 87.0% |
+
+| Variables (boosted trees, Poisson loss; line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
+|---|---:|---:|---:|---:|---:|---:|
+| without climate and events: 46 variables | 87.9% | 86.6% | 33.5% | 46.2% | 74.9% | 95.2% |
+| **all 6 groups: 90 variables** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
+
+| Weekly line (the model in use) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
+|---|---:|---:|---:|---:|---:|---:|
+| last year + season line | 87.8% | 86.7% | 34.5% | 43.4% | 74.8% | 95.1% |
+| **model + last year + season line** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
+| model + season line | 87.8% | 86.7% | 27.3% | 43.8% | 74.7% | 95.1% |
+| season line | 87.9% | 86.7% | 23.6% | 34.4% | 74.7% | 95.1% |
+| last year | 87.7% | 86.7% | 23.5% | 31.1% | 74.8% | 95.1% |
+| model + last year | 87.7% | 86.7% | 22.9% | 38.6% | 74.8% | 95.1% |
+| model | 87.7% | 86.7% | 12.2% | 39.3% | 74.7% | 95.1% |
+<!-- approaches:end -->
+
+<!-- reading:start -->
+What the records say:
+
+- **The loss.** On the tests of the choice the Poisson loss is ahead of the
+  squared error in the yearly quantity (87.8% against 87.5%) and in the
+  store's weeks (31.0% against 15.0%). On the later tests it is the other
+  way round (86.7% against 87.8%, and 44.3% against 57.6%). Neither lead in
+  the yearly quantity reaches the spread of the published model between its
+  own tests (5.0 points), and the later tests have no say: the published
+  model stays, and the other result is on record.
+- **The regression.** A model that is linear on the log scale comes close in
+  the yearly quantity (86.6% on the tests of the choice, 86.9% on the later
+  ones) and memorises nothing: 87.0% in training against 86.7% on all
+  tests, where the trees have 95.1% against 87.3%. Its weeks within a year
+  are far off (−50.1% and 4.3%): it misses the store's yearly total by
+  4.8% on average, the trees by 2.2%, and the R² of the weeks, taken
+  within a year, punishes an error of level at once.
+- **The variables.** Without the 3 climate variables and the 41 event variables
+  (46 variables instead of 90) the trees do as well: 87.9% and 86.6%
+  in the yearly quantity, 33.5% and 46.2% in the store's weeks. The
+  differences are far inside the spread between tests, so nothing was
+  switched; the leaner model is a calibration the client app can take, one
+  approval away.
+- **The weekly line.** The seven make-ups of the line give the numbers of
+  `checks/alternatives.py` again, from a different code path: last year with
+  the season line is highest on the tests of the choice (34.5%) and not on
+  the later ones (43.4% against 44.3% for the mean of all three).
+<!-- reading:end -->
+
+The rule for reading the tables is the one of the previous section: an
+approach is chosen on the tests of the choice, and the later tests only say
+what the choice is worth. The workbench adds a second one in plain words: the
+R² of the model in use ranges between its own tests from 83.9% to 88.9%, the
+tests overlap, and every further comparison on the same years raises the odds
+that chance wins; a lead smaller than that spread is no ground for a change.
+
+### A recalibration on a click
+
+1. In the workbench, *New run*: choose the algorithm, the groups of variables
+   and the weekly line. The page writes the settings, for example
+   `learner=boosting_poisson;groups=level,assortment,season,calendar;line=model,copy,season`,
+   and says whether this choice has been measured and whether the client app
+   can take it.
+2. On GitHub: Actions, **recalibrate**, *Run workflow*. Paste the settings;
+   tick *publish* to propose the result as the app's input, or leave it empty
+   to only measure. (From a terminal:
+   `gh workflow run recalibrate.yml -f settings="..." -f publish=true`.)
+3. The run (`.github/workflows/recalibrate.yml`) downloads the M5 archive from
+   Zenodo and verifies its checksum, computes the calibration, has it
+   reproduced by `checks/verify_plan.py`, sets it against the calibration in
+   use, rebuilds the pages and checks them in a browser. Then it pushes a
+   branch and opens a pull request with the comparison. If the repository
+   does not let Actions open pull requests, the summary of the run gives the
+   link that opens it.
+4. Merging the proposal is the approval. GitHub Pages then serves the new
+   workbench and, for a published calibration, the app with its new input.
+   Until then nothing on the site changes.
+
+A run with the default settings is a recalibration of the published model:
+on the same data it must reproduce the published numbers, and its summary
+states the largest difference; with nothing new to file it proposes nothing. When the data grow, the same run computes
+everything again from the new files. Proposals are merged one at a time: each
+carries its own build of the workbench page, so after one is merged a second
+one that was computed before it is run again.
+
+### What can reach the client app
+
+The app explains its model in words and equations. They are written for
+boosted trees with a Poisson loss and for a line made of all three forecasts;
+what it says about the variables is built from the groups in the results. So
+a calibration with other groups of variables can be published, and one with
+another algorithm or another line is measured only: `magazyn promote` refuses
+it, and the run refuses it before computing anything. Publishing another
+algorithm first needs its own description in the app.
+
+### The same from the command line
+
+```bash
+uv run magazyn calibrate --set "learner=glm_poisson"       # into results/_candidate, with its record
+uv run python checks/verify_plan.py <M5 folder> results/_candidate --cache results/cache --record results/_candidate/record.json
+uv run magazyn compare                                     # the candidate next to the calibration in use
+uv run magazyn keep                                        # file the record among the measured approaches, or
+uv run magazyn promote                                     # make the candidate the app's input (only one the app can describe)
+uv run magazyn workbench                                   # docs/pracownia.html from the stamped records
+uv run python checks/verify_workbench.py docs/pracownia.html results
+```
+
+Boosted trees take about 12 minutes on two CPU cores, the regression 4; a
+change of the weekly line alone reuses the cached forecasts and takes seconds.
+
 ## Stress test: the training sample and the bound
 
 `checks/sample_size.py` refits the last test (the plan for the final 52 weeks,
@@ -326,6 +478,7 @@ uv run python checks/verify_plan.py <M5 folder> results            # second impl
 uv run python checks/verify_app.py docs/index.html results/plan.json   # the app in a real browser
 uv run python checks/sample_size.py <M5 folder> results            # the stress test above (about 15 minutes)
 uv run python checks/alternatives.py <M5 folder> results           # what else was tried on the tests of the choice (a minute)
+uv run python checks/verify_workbench.py docs/pracownia.html results   # the workbench in a real browser
 ```
 
 The app starts in Polish or English after the browser's language; the switch
@@ -334,7 +487,8 @@ is in the header (`?lang=pl` or `?lang=en` in the address forces one).
 ## Publish it
 
 The app is a static page: `docs/index.html` holds its data, its typeface and
-its script, and loads nothing from the network. GitHub Pages serves it free of
+its script, and loads nothing from the network; the workbench,
+`docs/pracownia.html`, is built the same way and lies next to it. GitHub Pages serves it free of
 charge from this repository: Settings, Pages, Build and deployment, Source
 "Deploy from a branch", branch `main`, folder `/docs`, Save. The address is
 then `https://<user>.github.io/<repository>/`; this repository is served at
@@ -387,7 +541,7 @@ the literature list of the method view.
   `plan.json` in both languages (more than 900 checks at four screen widths and
   in both colour schemes). The Excel workbook of the purchase list is
   downloaded and compared cell by cell.
-- **A second implementation.** `checks/verify_plan.py` rebuilds 217 numbers and
+- **A second implementation.** `checks/verify_plan.py` rebuilds 218 numbers and
   arrays from the raw files in its own code, without importing the package:
   the weekly sales, the bound on forecasts, the calendar regression, the three
   forecasts of the weekly shape and their comparison on the tests, the plan,
@@ -397,7 +551,20 @@ the literature list of the method view.
   stress test above.
 - **What a group of variables adds is measured, not assumed.** Scrambling the
   event flags does not worsen the last test: recurring events are already
-  visible in the sales of the same weeks a year earlier. The app says so.
+  visible in the sales of the same weeks a year earlier. The app says so, and
+  the workbench holds the model trained without them.
+- **A calibration is shown only after it was reproduced.** The record of a
+  calibration is stamped by `checks/verify_plan.py --record` at zero
+  differences (259 comparisons: the 218 above and 41 values of the record).
+  A record without the stamp is not filed, the workbench refuses one, and so
+  does the step that makes a calibration the app's input. The record of the
+  calibration in use is always the one of the run that is published.
+- **Approaches are compared like with like**: the same training rows, the same
+  eight tested years, the same bound on forecasts. A group of variables that
+  was left out is never shown to the algorithm; a test scrambles the dropped
+  columns and must get the same forecast.
+- **The app's input changes only by approval.** A run proposes; a person
+  merges. The workbench page computes nothing and holds no credentials.
 
 The rules and the list of tests are in [TESTING.md](TESTING.md). GitHub
 Actions runs the whole suite on every push, on Python 3.11, 3.12 and 3.13
@@ -422,6 +589,14 @@ Actions runs the whole suite on every push, on Python 3.11, 3.12 and 3.13
 - A product that takes off from almost nothing is held down by the bound on
   forecasts until its record weeks rise; a year ahead no model can tell such a
   product from one that stays small.
+- The workbench does not start a run by itself: a static page cannot hold the
+  credentials for that, so the click is on GitHub. Of its three algorithms only
+  the published one can feed the app today; the other two are measured.
+- Macro-economic indicators (unemployment, prices, fuel, income) are not among
+  the variables yet, and the horizon is one year. Both are steps for the
+  workbench, with their own limits: an indicator may enter a forecast only as
+  it was known at the origin, publication lag included, and the 277 weeks of
+  data allow four tests of a second year ahead and one of a third.
 
 Where the method stops short of the literature:
 
@@ -478,15 +653,19 @@ src/magazyn/
   orderplan.py              plan rule, spread of demand, expected and realised effect, money, the plan by month
   segments.py               ABC classes and demand patterns
   planrun.py                the plan end to end: tests, final model, bound, shape, accuracy, segments, results/plan.json
+  workbench.py              records of calibrations, the comparison, the step that makes one the app's input, the workbench page
+  templates/workbench.html, workbench.js    the workbench (its styles are the app's, taken at build time)
   planapp.py, templates/app.html, app.i18n.js, app.core.js, app.views.js    the app
   templates/app.xlsx.js     the purchase list as an Excel workbook, written in the browser without a library
   data.py                   M5 files -> weekly panel
   pipeline.py, forecast.py, inventory.py, optimize.py, study.py, stockouts.py, ...   the technical analysis
-  cli.py                    magazyn plan | app | run | study | stockouts | report | check
+  cli.py                    magazyn plan | app | calibrate | compare | keep | promote | workbench | run | study | stockouts | report | check
 tests/                      local and global tests; tests/data/calendar.csv is the real M5 calendar
-checks/                     verify_plan.py, verify_app.py, sample_size.py, alternatives.py, verify_headline.py
-docs/                       the app (GitHub Pages serves this folder)
-results/                    plan.json, plan_products.csv, plan_weeks.csv, plan_months.csv, sample_size.json, alternatives.json
+checks/                     verify_plan.py, verify_app.py, verify_workbench.py, approaches.py, sample_size.py, alternatives.py, verify_headline.py
+.github/workflows/          tests.yml (every push), recalibrate.yml (one recalibration, started by hand)
+docs/                       the app and the workbench (GitHub Pages serves this folder)
+results/                    plan.json, plan_products.csv, plan_weeks.csv, plan_months.csv, calibrations/ (the stamped records),
+                            sample_size.json, alternatives.json
 ```
 
 ## Licences
