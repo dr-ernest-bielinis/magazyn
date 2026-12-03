@@ -20,6 +20,7 @@ uv run magazyn app               # rebuild the app from results/plan.json only
 uv run python checks/verify_plan.py <M5 folder or zip> results          # second implementation of the numbers
 uv run python checks/verify_app.py docs/index.html results/plan.json    # the app in a real browser
 uv run python checks/sample_size.py <M5 folder or zip> results          # stress test of the model, about 15 minutes
+uv run python checks/alternatives.py <M5 folder or zip> results         # what else was tried on the tests of the choice, a minute
 uv run magazyn run | study | stockouts | report                         # the technical analysis -> docs/analiza.html
 ```
 
@@ -50,14 +51,28 @@ Read `TESTING.md` first; these are the points that are easiest to break.
   highest week before the origin (`planrun.guard`, after the cache, before the
   shape). The bound is not tuned; `checks/sample_size.py` shows why it exists.
   Its counts are in `model.guard` and are shown with the model's equation.
-- R2 is reported for the yearly quantity per product, the unit the plan
-  decides on. Weekly store sales get the percentage error; their R2 a year
-  ahead is about 0.3 (`scopes.store.accuracy.test.r2`): the README and the
-  entry on R2 in the app's list of measures say so and say why. Do not tune
-  anything to raise it.
-- The copy of last year and the model are averaged with equal weights
-  (`copy_weight = 0.5`). The weight is not fitted on the test years; changing
-  it means re-reading the comparison in `model.shape.comparison`.
+- R2 is reported for the yearly and the monthly quantity per product (the
+  plan and the purchase list), with training and test side by side, and for
+  the store's weeks within a year. The weekly R2 a year ahead is about 0.38
+  (`scopes.store.accuracy.test.r2`) and is always shown with its limit: the
+  season line of hindsight (`model.shape.comparison.hindsight`, 0.53), which
+  reads the tested year and is never a forecast. Weekly R2 inside single
+  departments is given as a range with the reason it says little there. The
+  R2 of the store's monthly totals is not reported: it is carried by the
+  lengths of the months.
+- The plan line of a department is the mean of the forecasts it has
+  (`yearshape.MEMBERS`: the model's curve, last year's weeks on the new
+  calendar, the season line), with equal weights. No weight is fitted and no
+  forecast is dropped because a table says so.
+- A change of method is chosen on the older half of the test folds and
+  reported on the later half (`model.shape.comparison.choice`); the last fold
+  is given on its own. Do not tune anything on the later folds. What was tried
+  and not taken stays on record: `checks/alternatives.py` and the README,
+  including the variants that scored higher.
+- A sentence of the app that states an outcome ("rose", "fell", "better than
+  each", "removes") is chosen by the numbers, never typed (`r2Moved`,
+  `lineErrorsText`, `againstText`, `choiceText`, `limitText` in
+  `app.views.js`).
 - Money is an expected value over the demand spread seen in the tests, never
   "forecast = truth". The other side of each number is shown with it, and the
   check on the tested years (`money_check`) is shown as it came out.
@@ -102,11 +117,12 @@ src/magazyn/
   events.py      events by rule (validated against the M5 calendar), SNAP days, closures, weekly calendar
   climate.py     day length and extraterrestrial radiation (FAO-56), seasonal position
   yearmodel.py   FeatureBuilder (rows per product, origin, horizon), training_set, fit, predict
-  yearshape.py   calendar_design, fit_calendar (ridge), calendar_change, shape_year
+  yearshape.py   calendar_design, fit_calendar (ridge), calendar_change, season_profile, department_changes,
+                 shape_year (the mean of the forecasts a department has), residual_memory
   orderplan.py   plan_quantity, DemandSpread, expected_effect, realised_effect, money, month_table, allocate
   segments.py    abc_classes, adi_cv2, demand_pattern
-  planrun.py     PlanConfig, prepare, forecasts (cached), guard, shape, fit_block, accuracy, training_facts, model_spec,
-                 segments, fold_money, assemble, run_plan
+  planrun.py     PlanConfig, prepare, forecasts (cached), guard, shape, shape_comparison (lines, choice, hindsight),
+                 fit_block, accuracy (year, month, week), training_facts, model_spec, segments, fold_money, assemble, run_plan
   planapp.py     plan.json -> docs/index.html
   templates/app.html       markup and styles
   templates/app.i18n.js    names in both languages
@@ -119,7 +135,7 @@ src/magazyn/
   pipeline.py, forecast.py, metrics.py, inventory.py, optimize.py, bootstrap.py,
   study.py, stockouts.py, report.py, templates/dashboard.html   the technical analysis
   cli.py         magazyn plan | app | run | study | stockouts | report | check
-checks/          verify_plan.py, verify_app.py, sample_size.py, verify_headline.py
+checks/          verify_plan.py, verify_app.py, sample_size.py, alternatives.py, verify_headline.py
 .github/workflows/tests.yml    the test suite on every push, on Python 3.11, 3.12 and 3.13
 tests/           test_events, test_climate, test_yearmodel, test_yearshape, test_orderplan, test_segments (local);
                  test_planrun, test_planapp (global); tests of the technical analysis
@@ -150,6 +166,7 @@ tests/           test_events, test_climate, test_yearmodel, test_yearshape, test
 - Never pass `null` or `false` to `replaceChildren`: it prints the word. Use
   `fill(el, ...)` from `app.core.js`.
 - Colours of the app carry meaning: teal = order less, orange = order more,
-  blue = the plan and the future, dark = the past. Both palettes pass the
+  blue = the plan and the future, dark = the past (also the "typical year",
+  the season line, which comes from the whole past). Both palettes pass the
   dataviz validator (light `#1f6fd6,#e0621b,#0c8f7f`, dark
   `#3f8ae6,#e8742f,#1aa594`).

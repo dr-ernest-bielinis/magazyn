@@ -25,8 +25,9 @@ The result is one HTML file, the app, in Polish and English:
   its recommendation, and in grey the units sold in the same weeks a year
   earlier.
 - **The future**: the plan year week by week next to the same weeks last year,
-  and every week in which the new calendar (holidays, SNAP benefit days, the
-  Christmas closure) moves sales.
+  the three forecasts the weekly plan is the average of, and every week in
+  which the new calendar (holidays, SNAP benefit days, the Christmas closure)
+  moves sales.
 - **Segments**: ABC value class by demand pattern, with advice on how to order
   each segment.
 - **Products**: every product with its plan, range and history.
@@ -51,14 +52,14 @@ Walmart reported 24.9% for fiscal 2017).
 
 | Advice | Products | Units against last year | Unsold stock | Margin |
 |---|---|---|---|---|
-| Order less | 920 | -110,892 | **USD 166,749 less** | USD 35,229 at risk |
-| Order more | 1,377 | +108,277 | USD 90,372 more | **USD 75,245 more** |
-| No change (within 5% or one unit) | 741 | | | |
+| Order less | 920 | -110,790 | **USD 166,731 less** | USD 35,195 at risk |
+| Order more | 1,375 | +107,671 | USD 90,286 more | **USD 75,153 more** |
+| No change (within 5% or one unit) | 743 | | | |
 | New in the plan (less than a year on sale) | 10 | | | |
 
 *Unsold stock* is the purchase cost of goods expected to be left at the end of
 the year. *Margin* is the gross margin on the difference in expected sales.
-Both sides together: USD 40,016 more margin with USD 76,377 less stock.
+Both sides together: USD 39,958 more margin with USD 76,446 less stock.
 
 These are expected values, not promises. Demand around each forecast is given
 the spread it actually showed in the tests, and the same accounting was run on
@@ -111,26 +112,46 @@ tests (three product-years).
 
 ## How the future is built
 
-The model says how much of every product sells in the year. The weeks of the
-year just ended show the rhythm of the store, but on last year's calendar. The
-plan line joins the two, department by department:
+![The plan year week by week: the plan line and the three forecasts it is the average of](docs/img/future.png)
 
-1. A regression of weekly sales on the season curve, SNAP days, the closed day,
-   30 event flags and the weeks around the six largest holidays gives the
-   calendar effects (event effects are shrunk).
-2. For every week of the plan year, the effect of its calendar is divided by
-   the effect of the calendar of the same week a year earlier. The ratio is
-   exactly 1 where nothing differs. In 29 weeks it moves the store's plan by 1%
-   or more: +14.7% in the week of 17 December 2016 (the Christmas closure moves
-   to the next Walmart week) and -10.2% in the week after it.
-3. Last year's weeks times that change, scaled to the model's yearly total, are
-   averaged with the model's own weekly curve (equal weights, not tuned).
-4. Every product keeps its own curve from the model, scaled week by week so
-   that the products add up to the line of their department.
+The model says how much of every product sells in the year. How that quantity
+falls on the 52 weeks is forecast three ways, department by department, and
+the plan line is their average:
 
-On the eight test years the mean weekly error of store sales was 4.51% for the
-model alone, 4.57% for last year's weeks on the old calendar, 4.53% on the new
-calendar, and 4.44% for the plan line.
+1. **The model's own weekly curve.** Smooth: a forecast a year ahead cannot
+   know which weeks will run hot.
+2. **Last year on the new calendar.** A regression of weekly sales on the
+   season curve, SNAP days, the closed day, 30 event flags and the weeks around
+   the six largest holidays gives the calendar effects (event effects are
+   shrunk). For every week of the plan year the effect of its calendar is
+   divided by the effect of the calendar of the same week a year earlier; the
+   ratio is exactly 1 where nothing differs. In 29 weeks it moves the store's
+   plan by 1% or more: +14.7% in the week of 17 December 2016 (the Christmas
+   closure moves to the next Walmart week) and -10.2% in the week after it.
+   Last year's weeks times that change are scaled to the model's yearly total.
+3. **The season line** (in the app: "typical year"). The same regression's own
+   forecast of the plan year: the season curve (a harmonic regression, four
+   pairs of sine and cosine) and the calendar of every week, as shares of the
+   model's yearly total. It rests on every year of the history and repeats no
+   one-off week of last year.
+
+The three are averaged with equal weights; no weight is fitted. Every product
+keeps its own curve from the model, scaled week by week so that the products
+add up to the line of their department. The yearly total of a department is
+always the model's.
+
+Weekly sales of the store in the eight test years (every line has the model's
+yearly total, so the lines differ only in how it is spread over the weeks):
+
+| Line | Mean weekly error | R² within the year |
+|---|---|---|
+| the model alone | 4.51% | 0.26 |
+| last year's weeks, old calendar | 4.57% | 0.24 |
+| last year's weeks, new calendar | 4.53% | 0.27 |
+| the season line | 4.38% | 0.29 |
+| mean of the model and last year (the plan line up to version 0.5) | 4.44% | 0.31 |
+| **the plan line: mean of the three** | **4.24%** | **0.38** |
+| limit: the season line fitted with hindsight (not a forecast) | 3.58% | 0.53 |
 
 ## Accuracy
 
@@ -147,22 +168,102 @@ Three different questions are put to the model, and the app keeps them apart:
 
 | Measure | Fit (one week ahead, whole past) | Training (a year ahead) | Test (a year ahead) | Ordering as last year |
 |---|---|---|---|---|
-| R², yearly quantity per product | | 95.1% | **87.3%** (83.9% to 88.8% in the eight tests) | |
+| R², yearly quantity per product | | 95.1% | **87.3%** (83.9% to 88.9% in the eight tests) | |
 | R², products with a full year of history | | | 87.2% | 83.1% |
 | Weighted error, yearly quantity per product | | 21.8% | 27.2% | |
 | Weighted error, products with a full year | | | 27.0% | 30.5% |
-| Mean weekly error of store sales (MAPE) | 1.9% | 3.2% | 4.4% | |
-| R² of weekly store sales | 96.5% | | see below | |
+| R², monthly quantity per product | | 87.0% | **74.8%** | |
+| R², months, products with a full year of history | | | 74.7% | 58.6% |
+| R² of weekly store sales within the year | | 72.2% | **37.7%** (7.0% to 57.0%) | |
+| Mean weekly error of store sales (MAPE) | 1.9% | 3.3% | 4.2% | |
+| R² of weekly store sales over the whole past | 96.5% | | | |
 | Error of yearly store sales | | 0.7% | 2.2% | |
 
-R² is reported where the plan makes its decision: units per product per year.
-For the weekly sales of the whole store a year ahead the app reports the
-percentage error. The weeks of one year lie only 6.4% from their own mean on
-average, so a mean error of 4.4% leaves an R² of 0.31 (-0.04 to 0.54 in the
-eight tests); no model forecasts the week-to-week noise of a store a year in
-advance. The fit over five years reaches 96.5% because sales grow by 40% in
-that time, so there is far more to explain, and the model sees the week
-before.
+R² is reported where the plan makes its decisions: units per product per year,
+and per calendar month, which is what the purchase list holds (a week counts
+towards a month with the share of its days, as in the list). Against ordering
+as last year the plan removes 24% of the squared error of the yearly
+quantities and 39% of the monthly ones (R² against a benchmark instead of the
+mean, after Campbell & Thompson 2008).
+
+For the weekly sales of the whole store a year ahead there is little to
+explain: the weeks of one year lie only 6.4% from their own mean on average,
+so a mean error of 4.2% leaves an R² of 0.38. Season and calendar cannot
+carry it much further: the season line fitted with hindsight, on all weeks
+including the tested year, reaches 0.53. What season and calendar leave is
+correlated with the
+week before (0.49) but not with the same week a year earlier (0.01), and a
+deviation that does not come back after a year cannot be forecast a year
+ahead. Inside single departments the same R² runs from -3.7 (HOBBIES_1) to
+0.70 (HOUSEHOLD_2): where the weeks of a year hardly differ, an error in the
+department's yearly level decides the number, so departments are judged by
+their weekly and yearly errors. The fit over five years reaches 96.5% because
+sales grow by 40% in that time, so there is far more to explain, and the
+model sees the week before.
+
+The eight tested years overlap: plans 13 weeks apart cover 143 different
+weeks, not 416. The tests are not independent of one another, and the range
+between them shows spread, not a confidence interval.
+
+## Working on the test R² without tuning on the test
+
+Version 0.6 set out to raise the R² on the test. The rule was fixed first:
+every choice is made on the four oldest tests (plans from 24 August 2013 to
+24 May 2014); the four later ones take no part in it, and the last one (plan
+from 23 May 2015) shares no week with the four. `checks/alternatives.py`
+repeats the comparisons on the four tests of the choice with the pipeline's
+own functions; every number below is in `results/alternatives.json`.
+
+**The yearly quantity per product** (mean R² of the four tests):
+
+| Forecast | R² |
+|---|---|
+| the model, as in the plan | **87.7%** |
+| last year's quantity | 82.9% |
+| a second model, trained directly on yearly totals | 84.1% |
+| mean of the model and last year | 86.5% |
+| mean of the model and the yearly model | 86.7% |
+| mean of all three | 86.3% |
+
+Nothing beats the model, so the yearly level of the plan stayed as it was.
+
+**The weekly shape of the store** (the model's yearly quantity; mean R² within
+the year and mean weekly error of the four tests):
+
+| Weekly line | R² | Weekly error |
+|---|---|---|
+| the model's curve alone | 0.12 | 5.08% |
+| last year on the new calendar alone | 0.24 | 4.77% |
+| the season line alone | 0.24 | 4.60% |
+| model + last year (the plan line up to version 0.5) | 0.23 | 4.81% |
+| model + season line | 0.27 | 4.58% |
+| last year + season line | 0.35 | 4.40% |
+| **model + last year + season line (adopted)** | **0.31** | **4.53%** |
+| the three, last year joined by the year before it | 0.28 | 4.58% |
+| the three, last year joined by up to three years back | 0.34 | 4.31% |
+| the three, season line with 2 / 4 / 6 / 8 / 12 harmonics | 0.34 / 0.31 / 0.31 / 0.30 / 0.30 | |
+
+Adopted: the mean of all three forecasts, with equal weights and the four
+harmonics the calendar regression has had from the start. Two variants scored
+higher than this in every one of the four tests, by 0.01 to 0.06: leaving out
+the model's curve, and two harmonics instead of four. Going three years back
+scored higher in three of the four (the two oldest tests have no third year).
+They were not adopted. The plan line has always been an average with equal
+weights and nothing fitted, and the new forecast joined it on the same terms:
+choosing among a dozen variants on four overlapping years is the tuning that
+equal weights are there to avoid (Claeskens et al. 2016). The later tests,
+which had no say, show why the rule matters: there the model's curve, the
+weakest of the three on the old tests (0.12), is the strongest (0.39, against
+0.31 for last year and 0.34 for the season line).
+
+What the adopted line did where it had not been chosen: on the four later
+tests the R² of the store's weeks rose from 0.39 to 0.44, on the last test
+from 0.475 to 0.494; over all eight from 0.31 to 0.38, and the mean weekly
+error fell from 4.44% to 4.24%. The yearly total of a department is the
+model's as before. A product's own yearly total moves slightly with the new
+line, because its weeks are scaled by the factors of its department: the plan
+differs from version 0.5 by 500 units in 1.62 million, and the R² of the
+yearly quantities is unchanged at 87.3%.
 
 ## Stress test: the training sample and the bound
 
@@ -173,15 +274,15 @@ and with the bound on weekly forecasts. Results in `results/sample_size.json`:
 
 | Training rows | As returned: R² of yearly quantities | Weighted error | Weekly store error | With the bound: R² | Weighted error | Weekly store error | Weekly forecasts bounded |
 |---|---|---|---|---|---|---|---|
-| half the sample: 1,080,670 | 89.6% | 26.2% | 4.0% | 89.6% | 26.2% | 4.0% | 12 of 1 product |
+| half the sample: 1,080,670 | 89.6% | 26.2% | 4.0% | 89.6% | 26.2% | 4.1% | 12 of 1 product |
 | the pipeline's sample: 1,695,817 | 88.8% | 26.6% | 3.7% | 88.8% | 26.6% | 3.7% | none |
-| twice the sample: 2,926,978 | below zero (-194.9) | 83.4% | 56.8% | 87.3% | 26.8% | 3.8% | 60 of 2 products |
+| twice the sample: 2,926,978 | below zero (-165.1) | 83.4% | 56.5% | 87.3% | 26.8% | 3.7% | 60 of 2 products |
 
 The plan tested here starts on 23 May 2015 and covers 3,008 products. The size
 of the sample is not what limits the model: half the rows do as well as all of
 them, and with the bound the three fits give 89.6%, 88.8% and 87.3%. But the
 fit with twice the rows returned one absurd forecast as it came out of the
-model: 754,834 units for a product that then sold 960 (FOODS_1_204:
+model: 694,789 units for a product that then sold 960 (FOODS_1_204:
 33 units sold in the year before, so a level close to zero, times a
 multiplier of tens of thousands). One product was enough to wreck the totals
 of that fit. The bound on weekly forecasts was added for this reason. It was
@@ -224,6 +325,7 @@ uv run pytest                                          # local and global tests 
 uv run python checks/verify_plan.py <M5 folder> results            # second implementation of the numbers
 uv run python checks/verify_app.py docs/index.html results/plan.json   # the app in a real browser
 uv run python checks/sample_size.py <M5 folder> results            # the stress test above (about 15 minutes)
+uv run python checks/alternatives.py <M5 folder> results           # what else was tried on the tests of the choice (a minute)
 ```
 
 The app starts in Polish or English after the browser's language; the switch
@@ -246,9 +348,9 @@ to serve the folder as it is.
 | Data | Daily sales summed to full Walmart weeks (Saturday to Friday); 277 weeks | Makridakis et al. (2022) |
 | Model | One global model for all series; direct forecasts for horizons 1 to 52; gradient boosting with histograms, Poisson loss on sales scaled by the product's level; weekly forecasts bounded by three times the product's highest week | Friedman (2001); Pedregosa et al. (2011); Ke et al. (2017); Montero-Manso & Hyndman (2021); Ben Taieb et al. (2012); Januschowski et al. (2022) |
 | Calendar effects | Ridge regression per department: season curve, SNAP days, closed day, events, weeks around major holidays | Hoerl & Kennard (1970); Fildes et al. (2022) |
-| Shape of the year | Last year's weeks on the new calendar averaged with the model, equal weights; products scaled to their department's line | Wang et al. (2023); Claeskens et al. (2016); Athanasopoulos et al. (2009) |
+| Shape of the year | Three forecasts of the weeks averaged with equal weights: the model's curve, last year's weeks on the new calendar, and the season line (a harmonic regression with calendar variables); products scaled to their department's line | Wang et al. (2023); Claeskens et al. (2016); Hyndman & Athanasopoulos (2021, section 10.5); Athanasopoulos et al. (2009) |
 | Fit, training and test | Final model on all weeks; fitted values one week ahead; its yearly plans from 16 origins of the past. Test by rolling origin: 8 origins, 13 weeks apart, each planning 52 weeks it has not seen | Hyndman & Athanasopoulos (2021); Tashman (2000); Bergmeir & Benítez (2012) |
-| Accuracy | R² and weighted error of yearly quantities per product; MAPE of weekly store totals | Hyndman & Koehler (2006); Kolassa (2016) |
+| Accuracy | R² and weighted error of yearly and monthly quantities per product, also against ordering as last year; R² and MAPE of weekly store totals | Hyndman & Koehler (2006); Kolassa (2016); Campbell & Thompson (2008) |
 | Plan | Yearly quantity = rounded forecast, kept at last year's quantity within 5% or one unit | |
 | Months | A plan week counts towards a calendar month with the share of its days in it; a product's yearly plan is divided over the months in whole units that add up to it (whole parts first, then the largest remainders); last year's weeks are laid out the same way | |
 | Segments | ABC by revenue (80% / 95%); demand pattern by ADI 1.32 and CV² 0.49 on weekly sales | Syntetos, Boylan & Croston (2005); Teunter et al. (2010) |
@@ -262,26 +364,35 @@ the literature list of the method view.
 ## How the result is kept honest
 
 - **No look-ahead.** A forecast made at an origin uses nothing from the origin
-  on: features, training rows, a whole test, the calendar effects of a test
-  and the bound on forecasts; a test enforces each of the five.
+  on: features, training rows, a whole test, the weekly shape of a test
+  (calendar effects, last year's weeks, the season line) and the bound on
+  forecasts; a test enforces each of the five.
 - **Fit, training and test are three numbers, never one.** The tile shows
   training and test side by side; the fit is drawn and labelled as a fit.
 - **The benchmark is always next to the model**: ordering as last year reaches
-  an R² of 83.1% where the model reaches 87.2%.
+  an R² of 83.1% where the model reaches 87.2%, and 58.6% against 74.7% by
+  month.
+- **A change is chosen on the older tests and shown on the later ones.** The
+  season line was chosen on the four oldest tests; the app and this page give
+  its result on the four it was not chosen on, on the last one separately, and
+  the variants that scored higher and were not taken.
+- **A number that flatters is left out.** The R² of the store's monthly totals
+  comes out at 96%, but it is carried by the lengths of the months (per day
+  the months hardly differ), so only the monthly error is reported.
 - **Money is an expectation over the demand spread seen in the tests**, shown
   with its other side, and checked against what the same rule realised in the
   tested years, including where it did worse than expected.
 - **One source for every number.** The app adds up published values; a browser
   check compares its tiles, lists, tables, charts and downloads with
-  `plan.json` in both languages (more than 800 checks at four screen widths and
+  `plan.json` in both languages (more than 900 checks at four screen widths and
   in both colour schemes). The Excel workbook of the purchase list is
   downloaded and compared cell by cell.
-- **A second implementation.** `checks/verify_plan.py` rebuilds 164 numbers and
+- **A second implementation.** `checks/verify_plan.py` rebuilds 217 numbers and
   arrays from the raw files in its own code, without importing the package:
-  the weekly sales, the bound on forecasts, the calendar regression, the shape
-  of the year, the plan, the plan by month, the segments, the money, the
-  accuracy on tests and on the whole past, the fit and the count of training
-  rows.
+  the weekly sales, the bound on forecasts, the calendar regression, the three
+  forecasts of the weekly shape and their comparison on the tests, the plan,
+  the plan by month, the segments, the money, the accuracy by year, month and
+  week on tests and on the whole past, the fit and the count of training rows.
 - **The model is stress-tested, and what broke is written down.** See the
   stress test above.
 - **What a group of variables adds is measured, not assumed.** Scrambling the
@@ -312,6 +423,30 @@ Actions runs the whole suite on every push, on Python 3.11, 3.12 and 3.13
   forecasts until its record weeks rise; a year ahead no model can tell such a
   product from one that stays small.
 
+Where the method stops short of the literature:
+
+- **The plan is expected sales, not a stock level.** Inventory theory orders a
+  quantile of demand, set by the cost of a lost sale against the cost of a unit
+  left over (Silver, Pyke & Thomas 2017). M5 has no costs, lead times or stock
+  levels, so the plan ends at expected sales and shows the 80% range beside
+  it. The stocking step is done in the technical analysis below, on a two-week
+  horizon.
+- **Poisson loss, not Tweedie.** Januschowski et al. (2022) name the Tweedie
+  loss of the tree libraries among the reasons trees did well on M5's
+  intermittent sales. scikit-learn's histogram gradient boosting offers
+  Poisson and gamma losses but no Tweedie; the model works on sales divided by
+  the product's level.
+- **Departments are split top-down.** Products get the line of their
+  department in proportion to the model's own weekly forecasts (forecast
+  proportions, Athanasopoulos et al. 2009). Optimal reconciliation (MinT,
+  Wickramasuriya, Athanasopoulos & Hyndman 2019), which needs the covariance
+  of the forecast errors of all series, was not tried.
+- **ABC by revenue.** The classes follow the common rule (80% and 95% of
+  revenue). Teunter, Babai & Syntetos (2010) show that classes built on demand
+  value with one service level per class are far from cost-optimal and propose
+  a cost criterion; it needs costs the data do not have.
+- **Overlapping tests** (see Accuracy): eight results from 143 weeks.
+
 ## The analyses behind it
 
 The repository also holds the technical analysis that preceded the plan, on the
@@ -339,7 +474,7 @@ same data, with a two-week horizon and weekly replenishment
 src/magazyn/
   events.py, climate.py     calendar of history and plan year: events by rule, SNAP days, day length, radiation
   yearmodel.py              model rows without look-ahead, training set, fit, forecasts, fitted values
-  yearshape.py              calendar effects, calendar change, last year on the new calendar averaged with the model
+  yearshape.py              calendar effects, calendar change, the season line; the three forecasts of the weekly shape averaged
   orderplan.py              plan rule, spread of demand, expected and realised effect, money, the plan by month
   segments.py               ABC classes and demand patterns
   planrun.py                the plan end to end: tests, final model, bound, shape, accuracy, segments, results/plan.json
@@ -349,9 +484,9 @@ src/magazyn/
   pipeline.py, forecast.py, inventory.py, optimize.py, study.py, stockouts.py, ...   the technical analysis
   cli.py                    magazyn plan | app | run | study | stockouts | report | check
 tests/                      local and global tests; tests/data/calendar.csv is the real M5 calendar
-checks/                     verify_plan.py, verify_app.py, sample_size.py, verify_headline.py
+checks/                     verify_plan.py, verify_app.py, sample_size.py, alternatives.py, verify_headline.py
 docs/                       the app (GitHub Pages serves this folder)
-results/                    plan.json, plan_products.csv, plan_weeks.csv, plan_months.csv, sample_size.json
+results/                    plan.json, plan_products.csv, plan_weeks.csv, plan_months.csv, sample_size.json, alternatives.json
 ```
 
 ## Licences

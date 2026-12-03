@@ -9,26 +9,28 @@
    "long_share": 0.125,
    "multiple": 0.5,
    "rows": 1080670,
-   "seconds": 122,
+   "seconds": 88,
    "as_returned": {
-    "r2_year": 0.8961197295345952,
-    "wape_year": 0.2619492012398072,
-    "mape_week_store": 0.04010221439117594,
-    "year_error_store": 0.03053856496781071,
+    "r2_year": 0.8961136038767383,
+    "wape_year": 0.26193370365026697,
+    "mape_week_store": 0.04034348513578412,
+    "r2_week_store": 0.4120102765111685,
+    "year_error_store": 0.030538564967810378,
     "largest_overforecast": {
      "product": "FOODS_3_444",
-     "forecast": 5338.86,
+     "forecast": 5344.24,
      "sold": 442.0
     }
    },
    "bounded": {
-    "r2_year": 0.8961725154349179,
-    "wape_year": 0.2617322722998622,
-    "mape_week_store": 0.04037196336628087,
-    "year_error_store": 0.030815615943247887,
+    "r2_year": 0.8961670120290594,
+    "wape_year": 0.26171270130697166,
+    "mape_week_store": 0.04057389733823542,
+    "r2_week_store": 0.40492029286292675,
+    "year_error_store": 0.030815615943247665,
     "largest_overforecast": {
      "product": "FOODS_3_444",
-     "forecast": 5338.8,
+     "forecast": 5344.25,
      "sold": 442.0
     }
    },
@@ -39,26 +41,28 @@
    "long_share": 0.25,
    "multiple": 1.0,
    "rows": 1695817,
-   "seconds": 185,
+   "seconds": 139,
    "as_returned": {
-    "r2_year": 0.8876970413017892,
-    "wape_year": 0.2658147926109085,
-    "mape_week_store": 0.0369584806890365,
+    "r2_year": 0.8876886424826967,
+    "wape_year": 0.2658078087453171,
+    "mape_week_store": 0.03702770235834721,
+    "r2_week_store": 0.49407879956110434,
     "year_error_store": 0.025146353880400762,
     "largest_overforecast": {
      "product": "FOODS_1_204",
-     "forecast": 5783.87,
+     "forecast": 5766.24,
      "sold": 960.0
     }
    },
    "bounded": {
-    "r2_year": 0.8876970413017892,
-    "wape_year": 0.2658147926109085,
-    "mape_week_store": 0.0369584806890365,
+    "r2_year": 0.8876886424826967,
+    "wape_year": 0.2658078087453171,
+    "mape_week_store": 0.03702770235834721,
+    "r2_week_store": 0.49407879956110434,
     "year_error_store": 0.025146353880400762,
     "largest_overforecast": {
      "product": "FOODS_1_204",
-     "forecast": 5783.87,
+     "forecast": 5766.24,
      "sold": 960.0
     }
    },
@@ -70,26 +74,28 @@
    "long_share": 0.5,
    "multiple": 2.0,
    "rows": 2926978,
-   "seconds": 298,
+   "seconds": 234,
    "as_returned": {
-    "r2_year": -194.8549053519886,
-    "wape_year": 0.834475756098289,
-    "mape_week_store": 0.5683877510440349,
+    "r2_year": -165.06296449654255,
+    "wape_year": 0.8337951432594192,
+    "mape_week_store": 0.5653203905002038,
+    "r2_week_store": -84.87110223156367,
     "year_error_store": 0.557232280540221,
     "largest_overforecast": {
      "product": "FOODS_1_204",
-     "forecast": 754833.88,
+     "forecast": 694788.84,
      "sold": 960.0
     }
    },
    "bounded": {
-    "r2_year": 0.8728443518247296,
-    "wape_year": 0.268043174344151,
-    "mape_week_store": 0.03786189600949467,
-    "year_error_store": 0.02179157740159199,
+    "r2_year": 0.8729848666586184,
+    "wape_year": 0.26796300603485584,
+    "mape_week_store": 0.037236442719887415,
+    "r2_week_store": 0.4880008565310521,
+    "year_error_store": 0.021791577401591877,
     "largest_overforecast": {
      "product": "FOODS_1_204",
-     "forecast": 8892.48,
+     "forecast": 8875.18,
      "sold": 960.0
     }
    },
