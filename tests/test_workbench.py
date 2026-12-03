@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from magazyn import cli, planrun as pr, workbench as wb, yearmodel as ym, yearshape as ys
+from magazyn import cli, macro as mc, planrun as pr, workbench as wb, yearmodel as ym, yearshape as ys
 from magazyn.planapp import app_script, render_app
 
 ROOT = Path(__file__).parent.parent
@@ -19,6 +19,7 @@ FAST = pr.PlanConfig(n_folds=8, model=ym.ModelConfig(max_iter=20, max_leaf_nodes
 POLISH_LETTERS = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
 REFERENCE = pr.settings_code(FAST)
 FEWER_GROUPS = "groups=level,assortment,season,calendar"
+WITH_MACRO = "groups=level,assortment,season,climate,events,calendar,macro"
 OTHER_LINE = "line=model,season"
 REGRESSION = "learner=glm_poisson"
 
@@ -33,12 +34,12 @@ def _check(name: str):
 
 @pytest.fixture(scope="module")
 def bench(m5_zip, tmp_path_factory):
-    """Four calibrations of the synthetic store, each reproduced by the second implementation; the first feeds the client app."""
+    """Five calibrations of the synthetic store, each reproduced by the second implementation; the first feeds the client app."""
     root = tmp_path_factory.mktemp("bench")
     results, docs = root / "results", root / "docs"
     verify = _check("verify_plan")
     ids = {}
-    for settings in (REFERENCE, FEWER_GROUPS, OTHER_LINE, REGRESSION):
+    for settings in (REFERENCE, FEWER_GROUPS, WITH_MACRO, OTHER_LINE, REGRESSION):
         path = wb.calibrate(m5_zip, pr.parse_settings(settings, FAST), results, log=lambda *_: None)
         plan = json.loads(path.read_text(encoding="utf-8"))
         ids[settings] = plan["meta"]["calibration"]["id"]
@@ -49,20 +50,22 @@ def bench(m5_zip, tmp_path_factory):
             assert wb.keep(results, log=lambda *_: None) == wb.record_path(results, ids[settings])
         if settings == FEWER_GROUPS:
             shutil.copyfile(path, root / "fewer_groups.json")
+        if settings == WITH_MACRO:
+            shutil.copyfile(path, root / "with_macro.json")
     page = wb.render_workbench(results, docs / "pracownia.html", repository="someone/magazyn")
     return {"root": root, "results": results, "docs": docs, "ids": ids, "page": page, "m5": m5_zip,
             "records": {r["id"]: r for r in wb.read_records(results)}}
 
 
-def test_four_calibrations_one_of_them_in_use(bench):
+def test_five_calibrations_one_of_them_in_use(bench):
     records, ids = bench["records"], bench["ids"]
-    assert len(set(ids.values())) == 4 and set(records) == set(ids.values())
+    assert len(set(ids.values())) == 5 and set(records) == set(ids.values())
     plan = json.loads((bench["results"] / "plan.json").read_text(encoding="utf-8"))
     assert plan["meta"]["calibration"]["id"] == ids[REFERENCE]
-    assert {s: records[i]["blocked"] for s, i in ids.items()} == {REFERENCE: [], FEWER_GROUPS: [], OTHER_LINE: ["line"], REGRESSION: ["learner"]}
+    assert {s: records[i]["blocked"] for s, i in ids.items()} == {REFERENCE: [], FEWER_GROUPS: [], WITH_MACRO: [], OTHER_LINE: ["line"], REGRESSION: ["learner"]}
     assert all(r["checks"]["verify_plan"]["differences"] == 0 and r["checks"]["verify_plan"]["comparisons"] > 200 for r in records.values())
-    # the forecasts of the reference were reused for the other line: three models were trained, not four
-    assert len(list((bench["results"] / "cache").glob("plan_*.npz"))) == 3
+    # the forecasts of the reference were reused for the other line: four models were trained, not five
+    assert len(list((bench["results"] / "cache").glob("plan_*.npz"))) == 4
 
 
 def test_record_is_an_extract_of_the_results(bench):
@@ -90,10 +93,39 @@ def test_a_group_left_out_is_left_out_of_everything_that_is_published(bench):
     model, full = plan["model"], json.loads((bench["results"] / "plan.json").read_text(encoding="utf-8"))["model"]
     assert list(model["feature_groups"]) == ["level", "assortment", "season", "calendar"] == list(model["importance"])
     assert model["features"] == sum(model["feature_groups"].values()) == len(model["feature_names"]) < full["features"]
-    assert model["groups_available"] == full["groups_available"] == full["feature_groups"]
+    assert model["groups_available"] == full["groups_available"] == {**full["feature_groups"], "macro": len(mc.NAMES)}
     assert not [name for name in model["feature_names"] if name.startswith("ev_") or name in ("day_length", "radiation")]
     assert model["spec"]["categorical"] == ["dept", "cat"] and model["training"]["rows"] == full["training"]["rows"]  # the same training rows
     assert plan["totals"]["plan_units"] != json.loads((bench["results"] / "plan.json").read_text(encoding="utf-8"))["totals"]["plan_units"]
+
+
+def test_a_calibration_with_macro_publishes_what_it_read_and_when(bench):
+    """The series, their checksums and the values of every plan day are in the results; no day reads a month that was not out."""
+    import datetime as dt
+
+    plan = json.loads((bench["root"] / "with_macro.json").read_text(encoding="utf-8"))
+    reference = json.loads((bench["results"] / "plan.json").read_text(encoding="utf-8"))
+    model, macro = plan["model"], plan["model"]["macro"]
+    assert reference["model"]["macro"] is None and "macro" not in reference["model"]["feature_groups"]
+    assert model["feature_groups"] == {**reference["model"]["feature_groups"], "macro": len(mc.NAMES)}
+    assert model["feature_names"][: reference["model"]["features"]] == reference["model"]["feature_names"]
+    assert model["feature_names"][reference["model"]["features"] :] == list(mc.NAMES) == macro["names"]
+    assert model["training"]["rows"] == reference["model"]["training"]["rows"]  # the same training rows, four more columns
+    assert list(model["importance"]) == list(ym.GROUPS) and plan["meta"]["calibration"]["blocked"] == []
+    assert macro["series"] == mc.sources()["series"] and macro["lag_months"] == mc.LAG_MONTHS == 2
+    assert macro["plan"]["day"] == plan["data"]["plan_start"] and macro["plan"]["origin"] == plan["data"]["n_weeks"]
+    assert [at["origin"] for at in macro["tests"]] == [fold["origin"] for fold in plan["model"]["folds"]]
+    for at in (macro["plan"], *macro["tests"]):
+        day = dt.date.fromisoformat(at["day"])
+        last = mc.latest_usable(day)
+        assert at["latest_month"] == f"{last // 12}-{last % 12 + 1:02d}" and mc.month_index(day) - last == 2
+        assert at["values"] == [float(v) for v in mc.indicators(day)]
+    low, high = macro["training"]["low"], macro["training"]["high"]
+    assert all(lo <= hi for lo, hi in zip(low, high)) and macro["training"]["last"] < macro["plan"]["day"]
+    record = bench["records"][bench["ids"][WITH_MACRO]]
+    assert record["model"]["macro"] == macro and record["groups"][-1] == "macro" and record["blocked"] == []
+    assert record["checks"]["verify_plan"]["comparisons"] > bench["records"][bench["ids"][REFERENCE]]["checks"]["verify_plan"]["comparisons"]
+    assert bench["ids"][WITH_MACRO] != bench["ids"][REFERENCE]
 
 
 def test_another_line_uses_the_same_forecasts(bench):
@@ -136,7 +168,7 @@ def test_promote_refuses_what_the_client_app_cannot_describe_and_what_was_not_ve
         assert (results / name).read_bytes() == (results / wb.CANDIDATE / name).read_bytes()
     assert '"calibration":{"id":"%s"' % rid in page.read_text(encoding="utf-8")
     data = wb.workbench_data(results)
-    assert data["selected"] == rid and len(data["records"]) == 4
+    assert data["selected"] == rid and len(data["records"]) == 5
 
 
 def test_measuring_the_calibration_in_use_again_leaves_its_record_alone(bench, tmp_path):
@@ -151,7 +183,7 @@ def test_measuring_the_calibration_in_use_again_leaves_its_record_alone(bench, t
     assert wb.keep(results, log=log.append) is None and "is the one in use" in log[0]
     assert path.read_bytes() == before and wb.workbench_data(results)["selected"] == bench["ids"][REFERENCE]
     text = wb.comparison(results)  # a recalibration is set against what is published, and reproduces it
-    assert "Largest difference between this run and the published numbers in the measures above: 0." in text
+    assert "Largest difference between this run and the published values of the measures above: 0." in text
 
 
 def test_a_record_of_another_run_or_without_a_stamp_is_not_shown(bench, tmp_path):
@@ -181,11 +213,11 @@ def test_comparison_sets_the_candidate_against_what_is_published(bench):
     text = wb.comparison(bench["results"])  # the candidate left in the folder is the regression
     ids, records = bench["ids"], bench["records"]
     new, old = records[ids[REGRESSION]], records[ids[REFERENCE]]
-    assert f"## Calibration `{ids[REGRESSION]}`" in text and f"in use now (`{ids[REFERENCE]}`)" in text and f"`{new['code']}`" in text
-    row = next(line for line in text.splitlines() if line.startswith("| R² of the product-year, tests of the choice (4)"))
+    assert f"## Calibration `{ids[REGRESSION]}`" in text and f"production (`{ids[REFERENCE]}`)" in text and f"`{new['code']}`" in text
+    row = next(line for line in text.splitlines() if line.startswith("| R² product-year, validation folds (4)"))
     assert row.split("|")[2:4] == [f" {new['accuracy']['year']['choice']['chosen']:.1%} ", f" {old['accuracy']['year']['choice']['chosen']:.1%} "]
-    assert f"{new['checks']['verify_plan']['comparisons']} comparisons, 0 differences" in text
-    assert "measured only. Its learner is not the one the client app describes" in text and "Largest difference" not in text
+    assert f"{new['checks']['verify_plan']['comparisons']} values compared, 0 mismatches" in text
+    assert "experiment only. The client app does not document its learner" in text and "Largest difference" not in text
 
 
 def test_workbench_page_is_one_file_with_the_look_of_the_client_app(bench):
@@ -203,8 +235,10 @@ def test_workbench_page_is_one_file_with_the_look_of_the_client_app(bench):
     assert {r["id"]: r for r in embedded["records"]} == bench["records"]
     assert embedded["options"] == {
         "settings": ["learner", "groups", "line"], "learners": list(ym.LEARNERS), "members": list(ys.MEMBERS),
-        "groups": bench["records"][bench["ids"][REFERENCE]]["model"]["groups_available"],
-        "client": {"learner": "boosting_poisson", "line": list(ys.MEMBERS)}}
+        "groups": bench["records"][bench["ids"][REFERENCE]]["model"]["groups_available"], "base": list(ym.BASE_GROUPS),
+        "client": {"learner": "boosting_poisson", "line": list(ys.MEMBERS), "groups": list(ym.GROUPS)}}
+    assert list(embedded["options"]["groups"]) == list(ym.GROUPS) and embedded["options"]["groups"]["macro"] == len(mc.NAMES)
+    assert embedded["macro"] == {**mc.sources(), "names": list(mc.NAMES)}
     assert (ROOT / ".github" / "workflows" / embedded["workflow"]).is_file()
 
 
@@ -233,9 +267,15 @@ def test_workbench_names_every_choice_in_both_languages():
     js = wb.workbench_script()
     for key in (*ym.LEARNERS, *ys.MEMBERS):
         assert re.search(rf"\b{key}: \{{\s*name: \[\"[^\"]+\", \"[^\"]+\"\]", js), key
-    for key in ym.GROUPS:
-        assert re.search(rf'{key}: \["[^"]+", "[^"]+"\]', js.split("const GROUP_SHORT = {", 1)[1].split("};", 1)[0]), key
-        assert re.search(rf'{key}: \["[^"]+", "[^"]+"\]', js.split("  group: {", 1)[1].split("},", 1)[0]), key
+    described = js.split("const GROUP = {", 1)[1].split("\n};", 1)[0]
+    for key in ym.GROUPS:  # a short name and what the group holds, for the workbench; a plain name for both apps
+        assert re.search(rf'{key}: \{{ short: \["[^"]+", "[^"]+"\],\s*say: \["[^"]+",\s*"[^"]+"\] \}}', described), key
+        assert re.search(rf'{key}: \["[^"]+", "[^"]+"\]', js.split("  group: {", 1)[1].split("\n  },", 1)[0]), key
+    series = js.split("const SERIES = {", 1)[1].split("\n};", 1)[0]
+    assert re.findall(r"^\s*([A-Z0-9]+): \[", series, re.M) == list(mc.SERIES)
+    defined = js.split("const MACRO = {", 1)[1].split("\n};", 1)[0]
+    found = re.findall(r'^\s*(macro_[a-z_]+): \{ series: "([A-Z0-9]+)", formula: "[^"]+"', defined, re.M)
+    assert [name for name, _ in found] == list(mc.NAMES) and all(source in mc.SERIES for _, source in found)
     english = re.findall(r'L\((?:`[^`]*`|"[^"]*"),\s*(`[^`]*`|"[^"]*")\)', js)
     assert len(english) > 80 and not [text for text in english if POLISH_LETTERS & set(text)]
 
@@ -332,4 +372,51 @@ def test_client_app_describes_a_model_with_fewer_groups_of_variables(bench, tmp_
                 page.wait_for_selector("#drawer:not(.on)", state="attached")
         assert opened >= 20 and errors == []
         assert page.locator("#workbench").count() == 0  # opened from disk: the link to the second page is not offered
+        browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang", ["pl", "en"])
+def test_client_app_describes_a_model_with_macro_variables(bench, tmp_path, lang):
+    """The calibration with the macro-economic group as the client app's input: the group has its words, its paragraph and
+    its sources, taken from the results. The app of a model that does not read the series says nothing of them."""
+    import calendar
+
+    sync_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed")
+    results = json.loads((bench["root"] / "with_macro.json").read_text(encoding="utf-8"))
+    page_path = render_app(results, tmp_path / "index.html")
+    macro, n, groups = results["model"]["macro"], results["model"]["features"], len(results["model"]["feature_groups"])
+    year, month = macro["plan"]["latest_month"].split("-")
+    said = {"pl": "i o gospodarce w dniu planu (bezrobocie, inflacja, cena paliwa)", "en": "and about the economy on the day of the plan (unemployment, inflation, fuel price)"}[lang]
+    last = {"pl": f"{month}.{year}", "en": f"{calendar.month_name[int(month)]} {year}"}[lang]
+    with sync_api.sync_playwright() as p:
+        browser = _launch(p)
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        errors: list[str] = []
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"{page_path.as_uri()}?lang={lang}#/method")
+        page.wait_for_selector("#equations")
+        assert said in page.inner_text("#equations").replace(" ", " ")
+        listed = page.inner_text("#bibliography")
+        assert all(f"[{series}]" in listed for series in mc.SERIES)
+        page.evaluate("MAGAZYN.METHOD.model()")
+        page.wait_for_selector("#drawer.on")
+        text = page.inner_text("#drawer").replace(" ", " ")
+        form = "zmienne" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "zmiennych"  # Polish: 94 zmienne, 46 zmiennych
+        assert {"pl": f"{n} {form} w {groups} grupach", "en": f"{n} variables in {groups} groups"}[lang] in text and groups == len(ym.GROUPS)
+        assert page.locator("#drBody table").last.locator("tbody tr").count() == groups
+        assert "FRED" in text and last in text and all(f"[{series}]" in text for series in mc.SERIES)
+        assert not [w for w in ("undefined", "NaN", "[object") if w in text]
+        if lang == "en":
+            assert not POLISH_LETTERS & set(text)
+        # the published kind of model, which reads no such series: no word and no source of them
+        page.goto(f"{(bench['docs'] / 'index.html').as_uri()}?lang={lang}#/method")
+        page.wait_for_selector("#equations")
+        plain = page.inner_text("#view")
+        page.evaluate("MAGAZYN.METHOD.model()")
+        page.wait_for_selector("#drawer.on")
+        plain += page.inner_text("#drawer")
+        assert not [w for w in ("FRED", *mc.SERIES, said) if w in plain.replace(" ", " ")]
+        assert errors == []
         browser.close()

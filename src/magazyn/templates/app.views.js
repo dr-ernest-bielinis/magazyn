@@ -26,6 +26,9 @@ const REFS = {
   abc: ["Teunter R.H., Babai M.Z., Syntetos A.A. (2010). ABC classification: Service levels and inventory costs. Production and Operations Management, 19(3), 343–352.", "https://doi.org/10.1111/j.1937-5956.2009.01098.x"],
   silver: ["Silver E.A., Pyke D.F., Thomas D.J. (2017). Inventory and Production Management in Supply Chains (4th ed.). CRC Press.", null],
   fao: ["Allen R.G., Pereira L.S., Raes D., Smith M. (1998). Crop evapotranspiration: Guidelines for computing crop water requirements. FAO Irrigation and Drainage Paper 56. FAO, Rome.", "https://www.fao.org/3/X0490E/X0490E00.htm"],
+  unrate: ["U.S. Bureau of Labor Statistics. Unemployment Rate [UNRATENSA]. FRED, Federal Reserve Bank of St. Louis.", "https://fred.stlouisfed.org/series/UNRATENSA"],
+  cpi: ["U.S. Bureau of Labor Statistics. Consumer Price Index for All Urban Consumers: All Items in U.S. City Average [CPIAUCNS]. FRED, Federal Reserve Bank of St. Louis.", "https://fred.stlouisfed.org/series/CPIAUCNS"],
+  gas: ["U.S. Energy Information Administration. US Regular All Formulations Gas Price [GASREGM]. FRED, Federal Reserve Bank of St. Louis.", "https://fred.stlouisfed.org/series/GASREGM"],
   walmart: ["Wal-Mart Stores, Inc. (2017). Annual Report to Shareholders for the fiscal year ended January 31, 2017 (Exhibit 13 to Form 10-K): gross profit rate 24.9%. U.S. Securities and Exchange Commission.", "https://www.sec.gov/Archives/edgar/data/0000104169/000010416917000021/wmtars-1312017.htm"],
 };
 const refItem = k => h("li", {}, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null);
@@ -167,13 +170,25 @@ function openProduct(i, push = false) {
 const MODEL = R.model, SPEC = MODEL.spec, TRAIN = MODEL.training, SHAPE = MODEL.shape, GUARD = MODEL.guard;
 /* The model's variables come in groups, and a calibration may leave a group out: every sentence about them is built from the groups in the results. */
 const N_GROUPS = Object.keys(MODEL.feature_groups).length, hasGroup = g => g in MODEL.feature_groups, CLIMATE = hasGroup("climate");
+/* The macro-economic variables exist only in a calibration that chose them; what is said about them is read from the results. */
+const ECONOMY = hasGroup("macro") ? MODEL.macro : null;
+// a source that belongs to a group of variables is listed only when the model has the group
+const SOURCE_APPLIES = { fao: CLIMATE, unrate: !!ECONOMY, cpi: !!ECONOMY, gas: !!ECONOMY };
+function economyText() {
+  const lag = ECONOMY.lag_months, [year, month] = ECONOMY.plan.latest_month.split("-").map(Number);
+  const last = L(`${two(month)}.${year}`, `${NAMES.months.long[month - 1]} ${year}`);
+  return L(`Zmienne gospodarcze opisują dzień sporządzenia planu: zmianę stopy bezrobocia rok do roku, inflację CPI rok do roku oraz zmianę ceny benzyny rok do roku i kwartał do kwartału. Pochodzą z serii U.S. Bureau of Labor Statistics i U.S. Energy Information Administration (baza FRED, stan z ${dNum(iso(ECONOMY.retrieved))}), bez wyrównania sezonowego. Do prognozy wchodzi tylko wartość opublikowana przed dniem planu: dana za miesiąc jest używana od pierwszego dnia miesiąca przypadającego ${lag} ${plForm(lag, "miesiąc", "miesiące", "miesięcy")} później. Dla tego planu ostatni taki miesiąc to ${last}. Wzrost błędu tej grupy jest w tabeli mierzony inaczej niż pozostałych: w jednym planie jej wartości są takie same we wszystkich wierszach, więc zamiast mieszania każdy wiersz dostaje wartości z losowo wybranego wcześniejszego dnia planu.`,
+    `The economy variables describe the day the plan is drawn: the year-on-year change of the unemployment rate, CPI inflation year on year, and the change of the gasoline price year on year and quarter on quarter. They come from series of the U.S. Bureau of Labor Statistics and the U.S. Energy Information Administration (FRED database, as of ${dNum(iso(ECONOMY.retrieved))}), not seasonally adjusted. Only a value published before the plan day enters a forecast: a month's figure is used from the first day of the month that falls ${lag} ${lag === 1 ? "month" : "months"} later. For this plan the latest such month is ${last}. The rise of the error of this group is measured differently from the others in the table: within one plan its values are the same in every row, so instead of shuffling each row is given the values of an earlier plan day, picked at random.`);
+}
 const nVariables = () => `${F.int(MODEL.features)} ${L(plForm(MODEL.features, "zmienna", "zmienne", "zmiennych"), MODEL.features === 1 ? "variable" : "variables")}`;
 const inGroups = () => L(`w ${N_GROUPS} ${N_GROUPS === 1 ? "grupie" : "grupach"}`, `in ${N_GROUPS} ${N_GROUPS === 1 ? "group" : "groups"}`);
 function variablesText() {
   const list = pairs => pairs.filter(([g]) => hasGroup(g)).map(([, text]) => text).join(", ");
   const product = list([["level", L("poziom, trend", "level, trend")], ["assortment", L("cena", "price")], ["season", L("te same tygodnie rok i dwa lata wcześniej", "the same weeks one and two years earlier")]]);
   const week = list([["season", L("sezon", "season")], ["events", L("święta", "holidays")], ["calendar", L("dni SNAP", "SNAP days")], ["climate", L("długość dnia", "day length")]]);
-  const about = [product && L(`o produkcie (${product})`, `about the product (${product})`), week && L(`o tygodniu, którego dotyczy prognoza (${week})`, `about the week being forecast (${week})`)].filter(Boolean).join(L(" i ", " and "));
+  const parts = [product && L(`o produkcie (${product})`, `about the product (${product})`), week && L(`o tygodniu, którego dotyczy prognoza (${week})`, `about the week being forecast (${week})`),
+    ECONOMY && L("o gospodarce w dniu planu (bezrobocie, inflacja, cena paliwa)", "about the economy on the day of the plan (unemployment, inflation, fuel price)")].filter(Boolean);
+  const about = parts.length > 2 ? `${parts.slice(0, -1).join(", ")}${L(" i ", " and ")}${parts[parts.length - 1]}` : parts.join(L(" i ", " and "));
   return L(`${nVariables()}: co po tygodniu ${v("o")} wiadomo ${about}`, `${nVariables()}: what is known after week ${v("o")} ${about}`);
 }
 const nForecasts = n => `${F.int(n)}${NB}${L(plForm(n, "prognozę", "prognozy", "prognoz"), n === 1 ? "forecast" : "forecasts")}`;
@@ -897,7 +912,8 @@ const METHOD = {
           "Rise of the error: how much the error of the last test's forecasts (product-week) grows when the values of a group of variables are shuffled across rows. Zero means the model does not use the group.")),
         CLIMATE && para(L("Zmienne klimatyczne to długość dnia i promieniowanie słoneczne na szerokości geograficznej Kalifornii, liczone wzorami FAO-56; nie wymagają prognozy pogody.",
           "The climate variables are day length and solar radiation at the latitude of California, computed with the FAO-56 equations; they need no weather forecast.")),
-        ...refs("gbm", "sklearn", "lgbm", "trees", "global", "direct", "m5", CLIMATE && "fao"),
+        ECONOMY && para(economyText()),
+        ...refs("gbm", "sklearn", "lgbm", "trees", "global", "direct", "m5", CLIMATE && "fao", ECONOMY && "unrate", ECONOMY && "cpi", ECONOMY && "gas"),
       ];
     },
   }),
@@ -1333,7 +1349,7 @@ function viewMethod() {
       glossary()),
     h("section", { class: "card", id: "literature" },
       h("header", {}, h("div", { class: "t" }, h("h2", { text: L("Literatura", "Literature") }), h("p", { class: "sub", text: L("Publikacje, na których opiera się metoda.", "The publications the method rests on.") }))),
-      h("div", { class: "body", id: "drBodyLike" }, h("ol", { class: "refs", id: "bibliography", style: "display:grid;gap:8px" }, ...Object.keys(REFS).filter(k => k !== "fao" || CLIMATE).map(k => h("li", { style: "font-size:13px;line-height:1.5;color:var(--ink-2)" }, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null))))),
+      h("div", { class: "body", id: "drBodyLike" }, h("ol", { class: "refs", id: "bibliography", style: "display:grid;gap:8px" }, ...Object.keys(REFS).filter(k => !(k in SOURCE_APPLIES) || SOURCE_APPLIES[k]).map(k => h("li", { style: "font-size:13px;line-height:1.5;color:var(--ink-2)" }, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null))))),
   ];
 }
 

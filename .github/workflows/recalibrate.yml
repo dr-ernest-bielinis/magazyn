@@ -1,6 +1,6 @@
 # One recalibration of the model, started by hand: Actions -> recalibrate -> Run workflow.
 #
-# The settings are written by the workbench (docs/pracownia.html, "New run"). The run downloads the
+# The settings are written by the workbench (docs/pracownia.html, "New calibration"). The run downloads the
 # M5 data, computes the calibration, has it reproduced by the second implementation, and files its
 # result as a branch with a pull request. Nothing on the site changes until that proposal is merged:
 # the merge is the approval. With "publish" the proposal also replaces the input of the client app.
@@ -10,12 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       settings:
-        description: "Settings from the workbench: learner=...;groups=...;line=...  (a part left out keeps its default)"
+        description: "settings: the configuration from the workbench, learner=...;groups=...;line=... (a part left out keeps its default)"
         required: true
         default: "learner=boosting_poisson;groups=level,assortment,season,climate,events,calendar;line=model,copy,season"
         type: string
       publish:
-        description: "Propose the result as the client app's input (otherwise it is only measured)"
+        description: "publish: production candidate, proposed as the client app's input (empty: an experiment, added to the registry)"
         required: false
         default: false
         type: boolean

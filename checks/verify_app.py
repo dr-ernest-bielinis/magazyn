@@ -512,6 +512,78 @@ def main(page_path: Path, results_path: Path) -> bool:
                                 close(page)
                 c.ok(f"{width}px {theme}: no errors in the console", errors == [], str(errors[:3]))
                 ctx.close()
+
+        print("The tooltip of every chart")
+        # It opens over a chart and closes with the pointer's visit: on leaving, and also where a browser reports no
+        # leaving at all (the pointer seen elsewhere, anything scrolling, Escape, the window losing the pointer).
+        shown = "document.getElementById('tip').classList.contains('on')"
+        drawn = ("document.querySelectorAll('.plot svg .pt').length"
+                 " + [...document.querySelectorAll('.plot svg .cross')].filter(e => e.getAttribute('visibility') === 'visible').length")
+        unreported = {  # Escape comes last: in a product's panel it closes the panel as well
+            "the pointer is seen elsewhere": "document.body.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: 3, clientY: 3, pointerType: 'mouse'}))",
+            "something scrolls": "document.getElementById('view').dispatchEvent(new Event('scroll'))",
+            "the window loses focus": "window.dispatchEvent(new Event('blur'))",
+            "the pointer leaves the window": "document.documentElement.dispatchEvent(new PointerEvent('pointerleave', {pointerType: 'mouse'}))",
+            "Escape is pressed": "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))",
+        }
+        ctx, page, errors = open_page("pl", "plan", width=1280)
+        for view in ("plan", "future", "method", "product"):
+            if view == "product":
+                go(page, "products")
+                page.evaluate(f"MAGAZYN.openProduct({int(np.flatnonzero(status == 0)[0])})")
+                page.wait_for_selector("#drBody .plot svg .hit", state="attached")
+                page.wait_for_function("getComputedStyle(document.getElementById('drawer')).transform === 'none'")
+                charts = page.locator("#drBody .plot svg")
+            else:
+                go(page, view)
+                charts = page.locator("#view .plot svg")
+            c.ok(f"tooltip {view}: the view has a chart", charts.count() >= (2 if view == "method" else 1))
+            for k in range(charts.count()):
+                tag, hit = f"tooltip {view} chart {k + 1}", charts.nth(k).locator(".hit")
+                hit.scroll_into_view_if_needed()
+                box = hit.bounding_box()
+                x, y = box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.5
+                charts.nth(k).evaluate("""svg => { window.tipLost = 0; new MutationObserver(list => { for (const m of list) for (const node of m.removedNodes)
+                    if (node.nodeType === 1 && node.classList.contains('hit')) window.tipLost++; }).observe(svg, { childList: true }); }""")
+                page.mouse.move(x - 60, y, steps=2)
+                page.mouse.move(x, y, steps=10)
+                c.ok(f"{tag}: opens over the chart", page.evaluate(shown) and page.evaluate(drawn) >= 1)
+                c.ok(f"{tag}: the area that listens is the chart's last element and is never taken out under the pointer",
+                     page.evaluate("window.tipLost") == 0 and charts.nth(k).evaluate("svg => svg.lastElementChild.classList.contains('hit')"))
+                page.mouse.move(x, box["y"] + box["height"] + 60 if view != "product" else box["y"] - 30, steps=1)
+                page.wait_for_timeout(60)
+                c.ok(f"{tag}: closes when the pointer leaves, with nothing left on the chart", not page.evaluate(shown) and page.evaluate(drawn) == 0)
+                for name, act in unreported.items():
+                    page.mouse.move(x - 20, y, steps=2)
+                    page.mouse.move(x, y, steps=3)
+                    opened = page.evaluate(shown)
+                    page.evaluate(act)
+                    c.ok(f"{tag}: closes when {name}, even if no leaving is reported", opened and not page.evaluate(shown) and page.evaluate(drawn) == 0)
+                page.mouse.move(5, 5)
+            if view == "product":
+                close(page)
+        c.ok("tooltip: no errors in the console", errors == [], str(errors[:3]))
+        ctx.close()
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        page = ctx.new_page()
+        page.goto(f"{page_path.resolve().as_uri()}?lang=pl#/future")
+        page.wait_for_selector("#yearPlot svg .hit")
+        hit = page.locator("#yearPlot svg .hit")
+        hit.scroll_into_view_if_needed()
+        box = hit.bounding_box()
+        x, y = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
+        page.touchscreen.tap(x, y)
+        page.wait_for_timeout(200)
+        c.ok("tooltip by touch: a tap opens it and it stays readable after the finger lifts", page.evaluate(shown))
+        page.touchscreen.tap(box["x"] + 30, max(70.0, box["y"] - 40))
+        page.wait_for_timeout(200)
+        c.ok("tooltip by touch: a tap outside the chart closes it", not page.evaluate(shown) and page.evaluate(drawn) == 0)
+        page.touchscreen.tap(x, y)
+        page.wait_for_timeout(150)
+        page.evaluate("window.scrollBy(0, 400)")
+        page.wait_for_timeout(250)
+        c.ok("tooltip by touch: scrolling closes it", not page.evaluate(shown))
+        ctx.close()
         browser.close()
 
     print(f"\n{c.n} checks, {len(c.failed)} failures")

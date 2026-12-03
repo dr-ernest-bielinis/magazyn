@@ -374,6 +374,76 @@ def test_no_broken_text_and_no_sideways_scrolling(browser, app, theme):
 
 
 @pytest.mark.browser
+def test_chart_tooltip_never_outlives_the_pointers_visit(browser, app):
+    """The tooltip of a chart closes when the pointer leaves, and also where a browser reports no leaving at all:
+    the pointer seen elsewhere, anything scrolling, Escape, the window losing the pointer. Found by the app's user:
+    the tooltip of the plan year stayed open."""
+    shown = "document.getElementById('tip').classList.contains('on')"
+    drawn = ("document.querySelectorAll('.plot svg .pt').length"
+             " + [...document.querySelectorAll('.plot svg .cross')].filter(e => e.getAttribute('visibility') === 'visible').length")
+    unreported = (
+        "document.body.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: 3, clientY: 3, pointerType: 'mouse'}))",
+        "document.getElementById('view').dispatchEvent(new Event('scroll'))",
+        "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))",
+        "window.dispatchEvent(new Event('blur'))",
+        "document.documentElement.dispatchEvent(new PointerEvent('pointerleave', {pointerType: 'mouse'}))",
+        "document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, clientX: 3, clientY: 3, pointerType: 'mouse'}))",
+    )
+    ctx, page, errors = _open(browser, app)
+    seen = 0
+    for view in ("plan", "future", "method"):
+        _go(page, view)
+        charts = page.locator("#view .plot svg")
+        for k in range(charts.count()):
+            hit = charts.nth(k).locator(".hit")
+            hit.scroll_into_view_if_needed()
+            box = hit.bounding_box()
+            x, y = box["x"] + box["width"] * 0.6, box["y"] + box["height"] * 0.5
+            charts.nth(k).evaluate("""svg => { window.tipLost = 0; new MutationObserver(list => { for (const m of list) for (const node of m.removedNodes)
+                if (node.nodeType === 1 && node.classList.contains('hit')) window.tipLost++; }).observe(svg, { childList: true }); }""")
+            page.mouse.move(x - 60, y, steps=2)
+            page.mouse.move(x, y, steps=10)
+            assert page.evaluate(shown) and page.evaluate(drawn) >= 1, (view, k)
+            # the area that listens is never taken out of the page under the pointer: a browser would not report the leave
+            assert page.evaluate("window.tipLost") == 0 and charts.nth(k).evaluate("svg => svg.lastElementChild.classList.contains('hit')"), (view, k)
+            page.mouse.move(x, box["y"] + box["height"] + 60, steps=1)
+            page.wait_for_timeout(60)
+            assert not page.evaluate(shown) and page.evaluate(drawn) == 0, (view, k)
+            for act in unreported:
+                page.mouse.move(x - 20, y, steps=2)
+                page.mouse.move(x, y, steps=3)
+                assert page.evaluate(shown), (view, k, act)
+                page.evaluate(act)
+                assert not page.evaluate(shown) and page.evaluate(drawn) == 0, (view, k, act)
+            page.mouse.move(5, 5)
+            seen += 1
+    assert seen >= 4 and errors == []
+    ctx.close()
+    # on a touch screen a tap opens the tooltip and it stays readable; a tap elsewhere or a scroll closes it
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    page = ctx.new_page()
+    page.goto(f"{app['page'].resolve().as_uri()}?lang=pl#/future")
+    page.wait_for_selector("#yearPlot svg .hit")
+    hit = page.locator("#yearPlot svg .hit")
+    hit.scroll_into_view_if_needed()
+    box = hit.bounding_box()
+    x, y = box["x"] + box["width"] * 0.5, box["y"] + box["height"] * 0.5
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(200)
+    assert page.evaluate(shown)
+    page.touchscreen.tap(box["x"] + 30, max(70.0, box["y"] - 40))
+    page.wait_for_timeout(200)
+    assert not page.evaluate(shown) and page.evaluate(drawn) == 0
+    page.touchscreen.tap(x, y)
+    page.wait_for_timeout(150)
+    assert page.evaluate(shown)
+    page.evaluate("window.scrollBy(0, 400)")
+    page.wait_for_timeout(250)
+    assert not page.evaluate(shown)
+    ctx.close()
+
+
+@pytest.mark.browser
 def test_charts_show_the_past_and_the_future(browser, app):
     ctx, page, errors = _open(browser, app)
     res = app["results"]

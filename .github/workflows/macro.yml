@@ -1,0 +1,28 @@
+name: macro series
+
+# The macro-economic series of the package against FRED, started by hand.
+# A difference is a value the agency has revised since the files were read; the run lists the months.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the files of the package with FRED
+        run: |
+          set -o pipefail
+          python3 checks/fetch_macro.py --check | tee check.txt
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '```'
+            cat check.txt 2>/dev/null || echo "the check did not run"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

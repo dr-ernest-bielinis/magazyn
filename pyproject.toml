@@ -1,7 +1,7 @@
 [project]
 name = "magazyn"
-version = "0.7.0"
-description = "Order plan for the next 52 weeks on real Walmart sales (M5): demand model with seasonal, climate, event and calendar drivers, the plan year built from last year on the new calendar, product segments, the plan in money, one self-contained bilingual app, and a workbench that measures other calibrations of the model and recalibrates it on a click"
+version = "0.8.0"
+description = "Order plan for the next 52 weeks on real Walmart sales (M5): demand model with seasonal, climate, event and calendar drivers and, as a choice, macro-economic series read as they had been published before each plan, the plan year built from last year on the new calendar, product segments, the plan in money, one self-contained bilingual app, and a workbench that measures other calibrations of the model and recalibrates it on a click"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

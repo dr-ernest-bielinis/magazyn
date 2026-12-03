@@ -118,8 +118,8 @@ def test_every_variable_belongs_to_exactly_one_group(plan):
     names = plan["results"]["model"]["feature_names"]
     groups = pr._group_columns(names)
     assert sorted(j for cols in groups.values() for j in cols) == list(range(len(names)))
-    assert all(len(cols) > 0 for cols in groups.values())
-    assert plan["results"]["model"]["feature_groups"] == {g: len(c) for g, c in groups.items()}
+    assert all(len(groups[g]) > 0 for g in ym.BASE_GROUPS) and groups["macro"] == []  # macro exists only for a calibration that chooses it
+    assert plan["results"]["model"]["feature_groups"] == {g: len(groups[g]) for g in ym.BASE_GROUPS}
 
 
 def test_results_are_complete_and_finite(plan):
@@ -721,6 +721,18 @@ def test_a_calibration_is_named_by_its_settings_its_tests_and_its_data():
         (FAST, [files[0], {"name": "b.csv", "sha256": "23"}]))}
     assert len(others) == 5 and name not in others
     assert name == pr.calibration_id(replace(FAST, margin=0.4), files)  # the margin is a setting of the app, not of the model
+    # the files of the macro-economic series count for a calibration that reads them, and for no other
+    from magazyn import macro as mc
+
+    with_macro = replace(FAST, model=replace(FAST.model, groups=(*ym.BASE_GROUPS, "macro")))
+    read = pr.calibration_id(with_macro, files)
+    changed = {"series": [dict(entry, sha256="0" * 64) for entry in mc.sources()["series"]]}
+    try:
+        original, mc.sources = mc.sources, lambda: changed
+        assert pr.calibration_id(with_macro, files) != read and pr.calibration_id(FAST, files) == name
+    finally:
+        mc.sources = original
+    assert pr.calibration_id(with_macro, files) == read and read not in others | {name}
 
 
 def test_only_what_the_client_app_describes_can_be_published():
@@ -729,6 +741,9 @@ def test_only_what_the_client_app_describes_can_be_published():
     assert pr.publishable(replace(FAST, model=replace(FAST.model, learner="glm_poisson"))) == ["learner"]
     assert pr.publishable(replace(FAST, model=replace(FAST.model, learner="boosting_squared"), members=("model",))) == ["learner", "line"]
     assert pr.publishable(replace(FAST, members=("copy", "season"))) == ["line"]
+    # the client app has words and sources for every group of variables, the macro-economic one included
+    assert set(pr.CLIENT_GROUPS) == set(ym.GROUPS)
+    assert pr.publishable(replace(FAST, model=replace(FAST.model, groups=(*ym.BASE_GROUPS, "macro")))) == []
 
 
 def test_results_say_which_calibration_they_are(plan):
@@ -737,7 +752,8 @@ def test_results_say_which_calibration_they_are(plan):
     assert cal == {"id": pr.calibration_id(FAST, res["data"]["files"]), "code": pr.settings_code(FAST), "blocked": []}
     assert res["meta"]["config"]["members"] == list(ys.MEMBERS) == res["model"]["shape"]["members"]
     assert res["meta"]["config"]["model"]["learner"] == "boosting_poisson" == res["model"]["spec"]["learner"]
-    assert res["model"]["groups_available"] == res["model"]["feature_groups"] and list(res["model"]["importance"]) == list(ym.GROUPS)
+    assert res["model"]["groups_available"] == {**res["model"]["feature_groups"], "macro": 4} and list(res["model"]["importance"]) == list(ym.BASE_GROUPS)
+    assert res["model"]["macro"] is None and list(res["model"]["groups_available"]) == list(ym.GROUPS)
     assert (plan["dir"] / "cache" / res["meta"]["forecasts"]).is_file()
     from magazyn import __version__
 

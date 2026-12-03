@@ -2,9 +2,11 @@
 
     python checks/approaches.py <results folder>
 
-Three tables, one per question: the algorithm, the groups of variables, the make-up of the
-weekly line. Each holds the calibration in use (bold) and the calibrations that differ from it
-in that one choice. The README's tables are this output: no number there is typed by hand.
+Four tables, one per question: the algorithm, the groups of variables, the make-up of the
+weekly line, and the macro-economic group. The first three hold the calibration in use (bold)
+and the calibrations that differ from it in that one choice; the fourth sets every model that
+was given the macro-economic series next to the same model without them. The README's tables
+are this output: no number there is typed by hand.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ def main(results: Path) -> str:
     now = next(r for r in records if r["id"] == selected)
     if any(r["checks"].get("verify_plan", {}).get("differences") != 0 for r in records):
         sys.exit("a record without the stamp of checks/verify_plan.py")
-    groups = list(now["model"]["groups_available"])
+    groups = [g for g in now["model"]["groups_available"] if g != "macro"]  # the groups that need nothing but the sales files
 
     def pct(value) -> str:
         return "–" if value is None else f"{value:.1%}".replace("-", "−")
@@ -38,18 +40,28 @@ def main(results: Path) -> str:
 
     def variables(r: dict) -> str:
         out = [g for g in groups if g not in r["groups"]]
-        return f"{'all ' + str(len(groups)) + ' groups' if not out else 'without ' + ' and '.join(out)}: {r['model']['features']} variables"
+        base = f"all {len(groups)} base groups" if not out else "without " + " and ".join(out)
+        return f"{base}{', with macro' if 'macro' in r['groups'] else ''}: {r['model']['features']} variables"
+
+    def twin(r: dict) -> dict | None:
+        """The same model without the macro-economic group, when it has been measured."""
+        rest = [g for g in r["groups"] if g != "macro"]
+        return next((o for o in records if o["learner"] == r["learner"] and o["line"] == r["line"] and o["groups"] == rest), None)
 
     by_year = lambda r: (-r["accuracy"]["year"]["choice"]["chosen"], r["id"])  # noqa: E731
     by_week = lambda r: (-r["accuracy"]["week"]["choice"]["chosen"], r["id"])  # noqa: E731
     tables = [
-        ("Algorithm (all variables, line of three)", by_year, lambda r: r["groups"] == now["groups"] and r["line"] == now["line"], lambda r: LEARNER[r["learner"]]),
+        ("Algorithm (the six base groups of variables, line of three)", by_year, lambda r: r["groups"] == now["groups"] and r["line"] == now["line"], lambda r: LEARNER[r["learner"]]),
         (f"Variables ({LEARNER[now['learner']]}; line of three)", by_year, lambda r: r["learner"] == now["learner"] and r["line"] == now["line"], variables),
         ("Weekly line (the model in use)", by_week, lambda r: r["learner"] == now["learner"] and r["groups"] == now["groups"], lambda r: " + ".join(MEMBER[m] for m in r["line"])),
     ]
     blocks = []
     for title, order, keep, name in tables:
         blocks.append("\n".join([HEAD.format(title)] + [row(name(r), r) for r in sorted(filter(keep, records), key=order)]))
+    pairs = [(twin(r), r) for r in sorted(records, key=lambda r: (list(LEARNER).index(r["learner"]), -r["model"]["features"])) if "macro" in r["groups"] and twin(r)]
+    if pairs:
+        blocks.append("\n".join([HEAD.format("Macro-economic group (the same model without and with it; line of three)")]
+                                + [row(f"{LEARNER[r['learner']]}; {variables(r)}", r) for pair in pairs for r in pair]))
     return "\n\n".join(blocks) + "\n"
 
 

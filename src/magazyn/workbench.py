@@ -31,7 +31,7 @@ import shutil
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, planrun as pr, yearmodel as ym, yearshape as ys
+from . import __version__, macro as mc, planrun as pr, yearmodel as ym, yearshape as ys
 from .planapp import _fonts_css, render_app_file
 
 RECORDS = "calibrations"  # folder of the records, under the results folder
@@ -78,6 +78,8 @@ def calibration_record(results: dict) -> dict:
         "model": {
             "spec": model["spec"], "features": model["features"], "feature_groups": model["feature_groups"],
             "groups_available": model["groups_available"], "importance": model["importance"],
+            # the macro-economic series a calibration read, with the values on its plan days; None when it reads none
+            "macro": model.get("macro"),
             "rows": model["training"]["rows"], "rows_possible": model["training"]["rows_possible"],
             "guard": {"factor": model["guard"]["factor"], "plan_weeks": model["guard"]["plan"]["weeks"],
                       "test_weeks": model["guard"]["test"]["weeks"], "test_of_weeks": model["guard"]["test"]["of_weeks"]},
@@ -221,13 +223,13 @@ def comparison(results_dir: str | Path) -> str:
     old = calibration_record(json.loads((results_dir / "plan.json").read_text(encoding="utf-8")))
     half, n = new["tests"]["choice_folds"], len(new["tests"]["folds"])
     rows = [
-        (f"R² of the product-year, tests of the choice ({half})", lambda r: r["accuracy"]["year"]["choice"]["chosen"], "{:.1%}"),
-        (f"R² of the product-year, later tests ({n - half})", lambda r: r["accuracy"]["year"]["choice"]["confirmed"], "{:.1%}"),
-        (f"R² of the store's weeks, tests of the choice ({half})", lambda r: r["accuracy"]["week"]["choice"]["chosen"], "{:.1%}"),
-        (f"R² of the store's weeks, later tests ({n - half})", lambda r: r["accuracy"]["week"]["choice"]["confirmed"], "{:.1%}"),
-        ("R² of the product-month, all tests", lambda r: r["accuracy"]["month"]["test_r2"], "{:.1%}"),
-        ("R² of the product-year, training", lambda r: r["accuracy"]["year"]["train_r2"], "{:.1%}"),
-        ("Variables", lambda r: r["model"]["features"], "{:,.0f}"),
+        (f"R² product-year, validation folds ({half})", lambda r: r["accuracy"]["year"]["choice"]["chosen"], "{:.1%}"),
+        (f"R² product-year, hold-out folds ({n - half})", lambda r: r["accuracy"]["year"]["choice"]["confirmed"], "{:.1%}"),
+        (f"R² store-week, validation folds ({half})", lambda r: r["accuracy"]["week"]["choice"]["chosen"], "{:.1%}"),
+        (f"R² store-week, hold-out folds ({n - half})", lambda r: r["accuracy"]["week"]["choice"]["confirmed"], "{:.1%}"),
+        ("R² product-month, all folds", lambda r: r["accuracy"]["month"]["test_r2"], "{:.1%}"),
+        ("R² product-year, in-sample", lambda r: r["accuracy"]["year"]["train_r2"], "{:.1%}"),
+        ("Predictors", lambda r: r["model"]["features"], "{:,.0f}"),
         ("Plan, units", lambda r: r["plan"]["units"], "{:,.0f}"),
     ]
 
@@ -235,18 +237,20 @@ def comparison(results_dir: str | Path) -> str:
         return "–" if value is None else form.format(value)
 
     lines = [f"## Calibration `{new['id']}`", "", f"`{new['code']}`", "",
-             f"| Measure | this run | in use now (`{old['id']}`) |", "|---|---:|---:|"]
+             f"| Measure | this run | production (`{old['id']}`) |", "|---|---:|---:|"]
     lines += [f"| {name} | {show(get(new), form)} | {show(get(old), form)} |" for name, get, form in rows]
     stamp = new["checks"].get("verify_plan")
-    lines += ["", "Second implementation: " + (f"{stamp['comparisons']} comparisons, {stamp['differences']} differences." if stamp else "not run yet.")]
-    lines += ["", "The choice between approaches is made on the tests of the choice; the later tests only report what the choice is worth."]
+    lines += ["", "Verification by the independent reimplementation: "
+              + (f"{stamp['comparisons']} values compared, {stamp['differences']} mismatches." if stamp else "not run yet.")]
+    lines += ["", "Selection is made on the validation folds (the older half); the hold-out folds report the generalisation error "
+                  "and are not a criterion."]
     if old["id"] == new["id"]:  # the same settings on the same data: a recalibration, which must reproduce what is published
         pairs = [(get(new), get(old)) for _, get, _ in rows]
         gap = max(abs(a - b) for a, b in pairs if a is not None and b is not None)
-        lines += ["", f"These are the settings and the data of the calibration in use now. Largest difference between this run and "
-                      f"the published numbers in the measures above: {gap:.3g}."]
-    lines += ["", ("Client app: this calibration can replace its input." if not new["blocked"] else
-                   f"Client app: measured only. Its {' and '.join(new['blocked'])} is not the one the client app describes.")]
+        lines += ["", f"Same configuration and data as the production calibration. Largest difference between this run and "
+                      f"the published values of the measures above: {gap:.3g}."]
+    lines += ["", ("Deployment gate: passed. This calibration can replace the client app's input." if not new["blocked"] else
+                   f"Deployment gate: experiment only. The client app does not document its {' and '.join(new['blocked'])}.")]
     return "\n".join(lines) + "\n"
 
 
@@ -267,10 +271,12 @@ def workbench_data(results_dir: str | Path, repository: str | None = None) -> di
         "selected": selected, "records": records,
         "options": {
             "settings": list(pr.SETTINGS), "learners": list(ym.LEARNERS), "groups": current["model"]["groups_available"],
-            "members": list(ys.MEMBERS),
+            "base": list(ym.BASE_GROUPS), "members": list(ys.MEMBERS),
             # what the client app can describe; a run with anything else is measured, not published
-            "client": {"learner": ym.LEARNERS[0], "line": list(ys.MEMBERS)},
+            "client": {"learner": ym.LEARNERS[0], "line": list(ys.MEMBERS), "groups": list(pr.CLIENT_GROUPS)},
         },
+        # the macro-economic series a calibration can read: sources with checksums, the publication rule, the predictors
+        "macro": {**mc.sources(), "names": list(mc.NAMES)},
     }
 
 

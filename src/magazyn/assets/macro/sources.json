@@ -1,0 +1,53 @@
+{
+ "database": "FRED, Federal Reserve Bank of St. Louis",
+ "retrieved": "2026-12-03",
+ "terms": "Public Domain: Citation Requested",
+ "lag_months": 2,
+ "series": [
+  {
+   "id": "UNRATENSA",
+   "title": "Unemployment Rate",
+   "units": "Percent, Not Seasonally Adjusted",
+   "frequency": "Monthly",
+   "source": "U.S. Bureau of Labor Statistics",
+   "release": "Employment Situation",
+   "page": "https://fred.stlouisfed.org/series/UNRATENSA",
+   "file": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATENSA&cosd=2009-01-01&coed=2017-12-31",
+   "first": "2009-01-01",
+   "last": "2017-12-01",
+   "rows": 108,
+   "bytes": 1650,
+   "sha256": "5a30290e596c180f97be77dbe39de814675573ac26c55bf45443fbc041f5c3be"
+  },
+  {
+   "id": "CPIAUCNS",
+   "title": "Consumer Price Index for All Urban Consumers: All Items in U.S. City Average",
+   "units": "Index 1982-1984=100, Not Seasonally Adjusted",
+   "frequency": "Monthly",
+   "source": "U.S. Bureau of Labor Statistics",
+   "release": "Consumer Price Index",
+   "page": "https://fred.stlouisfed.org/series/CPIAUCNS",
+   "file": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCNS&cosd=2009-01-01&coed=2017-12-31",
+   "first": "2009-01-01",
+   "last": "2017-12-01",
+   "rows": 108,
+   "bytes": 2078,
+   "sha256": "85be71f81675d93511358f4dec40eea26e3bfb6f20279106ff8d1055418d6bb5"
+  },
+  {
+   "id": "GASREGM",
+   "title": "US Regular All Formulations Gas Price",
+   "units": "Dollars per Gallon, Not Seasonally Adjusted",
+   "frequency": "Monthly, End of Period",
+   "source": "U.S. Energy Information Administration",
+   "release": "Gasoline and Diesel Fuel Update",
+   "page": "https://fred.stlouisfed.org/series/GASREGM",
+   "file": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GASREGM&cosd=2009-01-01&coed=2017-12-31",
+   "first": "2009-01-01",
+   "last": "2017-12-01",
+   "rows": 108,
+   "bytes": 1861,
+   "sha256": "413540aa77bd0f52c48e2286902d2f161286d18453beaff87af67717d4bf19a6"
+  }
+ ]
+}

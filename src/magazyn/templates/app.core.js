@@ -259,8 +259,13 @@ function calendarRows() {
 }
 const fileName = stem => `magazyn-${R.meta.store}-${stem}.csv`;
 
-/* ---------------------------------------------------------------- tooltip */
+/* ---------------------------------------------------------------- tooltip
+   One tooltip for all charts. It belongs to the pointer's visit to a chart and must never outlive it: it closes when
+   the pointer leaves the chart, and also when the pointer is seen anywhere else, when anything scrolls, when the
+   window loses the pointer and on Escape. The second list is there because a browser does not always report that
+   the pointer has left (an element that changed under it, a finger lifted, a window that lost focus). */
 const tip = $("tip");
+let clearHover = null;  // takes away what the chart under the pointer has drawn for it (the vertical line, the points)
 function showTip(evt, title, rows, note) {
   fill(tip, h("b", { text: title }),
     ...rows.map(r => h("div", { class: "row" }, h("span", {}, r[2] && h("i", { class: r[2] }), r[0]), h("span", { text: r[1] }))),
@@ -272,7 +277,20 @@ function showTip(evt, title, rows, note) {
   if (y + hh > innerHeight - 8) y = evt.clientY - hh - pad;
   tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
 }
-const hideTip = () => tip.classList.remove("on");
+function hideTip() {
+  tip.classList.remove("on");
+  if (clearHover) { const clear = clearHover; clearHover = null; clear(); }
+}
+const overChart = evt => evt.target instanceof Element && evt.target.closest(".hit") !== null;
+document.addEventListener("pointermove", evt => { if (clearHover && evt.pointerType !== "touch" && !overChart(evt)) hideTip(); }, { passive: true });
+document.addEventListener("pointerdown", evt => { if (clearHover && !overChart(evt)) hideTip(); }, { passive: true });
+document.addEventListener("pointercancel", hideTip, { passive: true });
+// a finger that lifts "leaves" every element at once; the tooltip it opened stays (see hover), so only a mouse or a pen counts here
+document.documentElement.addEventListener("pointerleave", evt => { if (evt.pointerType !== "touch") hideTip(); }, { passive: true });
+document.addEventListener("keydown", evt => { if (evt.key === "Escape") hideTip(); });
+document.addEventListener("visibilitychange", hideTip);
+addEventListener("scroll", hideTip, { passive: true, capture: true });  // the page, a drawer or a table: the tooltip does not move with them
+addEventListener("blur", hideTip);
 
 /* ---------------------------------------------------------------- charts */
 function niceScale(lo, hi, steps = 4) {
@@ -300,20 +318,26 @@ function yAxis(fr, scale, y) {
 }
 function hover(fr, n, xOf, onMove) {
   const cross = s("line", { class: "cross", y1: fr.y0, y2: fr.y1, visibility: "hidden" }, fr.svg);
+  const marks = s("g", {}, fr.svg);  // the points of the week under the pointer, below the area that listens
+  // The listening area is the last element of the chart and is never moved or replaced while the pointer is over it:
+  // an element taken out of the page under the pointer is not told when the pointer leaves, and the tooltip would stay.
   const hit = s("rect", { class: "hit", x: fr.x0, y: fr.y0, width: fr.x1 - fr.x0, height: fr.y1 - fr.y0 }, fr.svg);
-  const dots = [];
+  const clear = () => { cross.setAttribute("visibility", "hidden"); marks.replaceChildren(); };
   const move = evt => {
+    if (clearHover && clearHover !== clear) hideTip();  // another chart had the pointer (a tap on a touch screen)
     const box = fr.svg.getBoundingClientRect(), px = (evt.clientX - box.left) * (fr.width / box.width);
     let j = 0;
     for (let k = 1; k < n; k++) if (Math.abs(xOf(k) - px) < Math.abs(xOf(j) - px)) j = k;
     cross.setAttribute("x1", xOf(j)); cross.setAttribute("x2", xOf(j)); cross.setAttribute("visibility", "visible");
-    dots.splice(0).forEach(d => d.remove());
-    for (const [yy, cls] of onMove(j, evt)) if (yy != null) dots.push(s("circle", { class: "pt " + cls, cx: xOf(j), cy: yy, r: 4.5 }, fr.svg));
-    fr.svg.append(hit);
+    marks.replaceChildren();
+    for (const [yy, cls] of onMove(j, evt)) if (yy != null) s("circle", { class: "pt " + cls, cx: xOf(j), cy: yy, r: 4.5 }, marks);
+    clearHover = clear;
   };
   hit.addEventListener("pointermove", move);
   hit.addEventListener("pointerdown", move);
-  hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); dots.splice(0).forEach(d => d.remove()); hideTip(); });
+  // a mouse or a pen leaves: closed at once. A finger that lifts leaves too, and the tooltip it opened stays
+  // readable until the next touch elsewhere, a scroll or a change of view.
+  hit.addEventListener("pointerleave", evt => { if (evt.pointerType !== "touch") hideTip(); });
 }
 
 /* The model on the weeks it learned from, on the scale of the whole group: its one-week-ahead forecasts,

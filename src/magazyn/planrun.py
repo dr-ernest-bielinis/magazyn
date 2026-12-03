@@ -37,7 +37,7 @@ import pandas as pd
 import sklearn
 from sklearn.linear_model import PoissonRegressor
 
-from . import __version__, events, orderplan as op, segments, yearmodel as ym, yearshape as ys
+from . import __version__, events, macro as mc, orderplan as op, segments, yearmodel as ym, yearshape as ys
 from .climate import LATITUDE_CA
 from .data import CALENDAR_FILE, _open, file_fingerprints, load_m5
 
@@ -111,10 +111,20 @@ def parse_settings(text: str, base: PlanConfig | None = None) -> PlanConfig:
 
 
 def calibration_id(cfg: PlanConfig, files: list[dict]) -> str:
-    """A short name for one calibration: its settings, the tests it was measured on and the data files."""
+    """A short name for one calibration: its settings, the tests it was measured on and the data files.
+
+    The files of the macro-economic series count for a calibration that reads them, and only for it.
+    """
+    parts = [settings_code(cfg), cfg.n_folds, cfg.fold_step, sorted(f["sha256"] for f in files)]
+    if "macro" in cfg.model.groups:
+        parts.append(sorted(entry["sha256"] for entry in mc.sources()["series"]))
     h = hashlib.sha1()
-    h.update(json.dumps([settings_code(cfg), cfg.n_folds, cfg.fold_step, sorted(f["sha256"] for f in files)]).encode())
+    h.update(json.dumps(parts).encode())
     return h.hexdigest()[:10]
+
+
+# The groups of variables the client app has words for (app.views.js: variablesText, economyText, NAMES.group, the sources).
+CLIENT_GROUPS = ("level", "assortment", "season", "climate", "events", "calendar", "macro")
 
 
 def publishable(cfg: PlanConfig) -> list[str]:
@@ -122,13 +132,16 @@ def publishable(cfg: PlanConfig) -> list[str]:
 
     The client app explains its model in words and equations. They are written for boosted trees with a
     Poisson loss and for a plan line made of all three forecasts; the groups of variables it reads from
-    the results. A calibration it cannot describe truthfully can be measured and compared, not published.
+    the results, and it has words for each group of CLIENT_GROUPS. A calibration it cannot describe
+    truthfully can be measured and compared, not published.
     """
     blocked = []
     if cfg.model.learner != ym.LEARNERS[0]:
         blocked.append("learner")
     if tuple(cfg.members) != tuple(ys.MEMBERS):
         blocked.append("line")
+    if any(g not in CLIENT_GROUPS for g in cfg.model.groups):
+        blocked.append("variables")
     return blocked
 
 
@@ -153,7 +166,10 @@ def prepare(m5_path: str | Path, cfg: PlanConfig) -> Prepared:
     drivers = ym.build_drivers(first_start, panel.n_weeks + H, cal, state)
     dept, dept_names = pd.factorize(panel.meta["dept_id"], sort=True)
     cat, cat_names = pd.factorize(panel.meta["cat_id"], sort=True)
-    fb = ym.FeatureBuilder(panel.units, panel.price, dept, cat, drivers)
+    # the macro-economic variables exist only for a calibration that chooses them: every other one keeps the table
+    # of variables (and with it the cached forecasts) of the published plan
+    macro = mc.origin_table(first_start, panel.n_weeks + 1) if "macro" in cfg.model.groups else None
+    fb = ym.FeatureBuilder(panel.units, panel.price, dept, cat, drivers, macro)
     return Prepared(panel, cal, drivers, fb, list(dept_names), list(cat_names), file_fingerprints(m5_path))
 
 
@@ -179,6 +195,8 @@ def _cache_key(prep: Prepared, cfg: PlanConfig) -> str:
     h.update(np.nan_to_num(prep.panel.price, nan=-1.0).tobytes())
     h.update(prep.drivers.X.tobytes())
     h.update(json.dumps([ym.cache_identity(cfg.model), cfg.n_folds, cfg.fold_step, ym.MIN_HISTORY, prep.fb.names]).encode())
+    if prep.fb.macro is not None:
+        h.update(np.ascontiguousarray(prep.fb.macro).tobytes())
     return h.hexdigest()[:16]
 
 
@@ -233,7 +251,7 @@ def forecasts(prep: Prepared, cfg: PlanConfig, cache_dir: Path | None = None, lo
         test[k, rows] = pred
         rows_used.append(model.n_rows_)
         if k == len(origins) - 1:  # the most recent fold: forecasts the model has not seen
-            importance = group_importance(model, fb, o)
+            importance = group_importance(model, fb, o, first_origin=cfg.model.first_origin)
         log(f"  fold {k + 1}/{len(origins)}: plan drawn after week {o}, {len(rows)} products, "
             f"{model.n_rows_:,} training rows, {time.time() - t0:.0f} s")
     final, future = _final_model(prep, cfg, log)
@@ -298,7 +316,7 @@ def guard(prep: Prepared, fc: dict, cfg: PlanConfig) -> tuple[dict, dict]:
 _group_columns = ym.group_columns
 
 
-def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -> dict[str, list[float]]:
+def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7, first_origin: int = 0) -> dict[str, list[float]]:
     """How much worse a fold's test forecasts get when one group of variables is scrambled.
 
     Rows are the 52-week forecasts from `origin` by a model that saw nothing
@@ -307,6 +325,11 @@ def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -
     sum|error| / sum(actual), and of the MAPE of the weekly store totals.
     0 means the model does not use the group. A group the model was not given
     is not listed.
+
+    The macro-economic variables are the same in every row of one plan, so
+    shuffling them between its rows would change nothing. Each row gets instead
+    the values of a plan drawn on an earlier day, picked at random from the
+    origins `first_origin` to `origin` - 1 (the days the model learned from).
     """
     X, level, target, _, horizon = fb.block(origin, np.arange(1, H + 1))
     ok = np.isfinite(target)
@@ -326,13 +349,43 @@ def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -
     out = {}
     used = getattr(model, "columns_", None)
     for group, cols in ym.group_columns(fb.names).items():
-        if used is not None and not set(cols) & set(used):
+        if not cols or (used is not None and not set(cols) & set(used)):
             continue
         Xp = X.copy()
-        Xp[:, cols] = X[rng.permutation(len(X))][:, cols]
+        if group == "macro":
+            Xp[:, cols] = fb.macro[rng.integers(first_origin, origin, size=len(X))]
+        else:
+            Xp[:, cols] = X[rng.permutation(len(X))][:, cols]
         err = errors(Xp)
         out[group] = [rise(err[0], base[0]), rise(err[1], base[1])]
     return out
+
+
+def macro_block(fb: ym.FeatureBuilder, first_start: dt.date, origins: list[int], cfg: PlanConfig) -> dict | None:
+    """What a calibration that reads the macro-economic series was given; None for one that does not.
+
+    The sources with their checksums, the publication rule, and the values on the day of the plan and of every
+    test, each with the last month that had been published by then. `training` is the range of each variable
+    over the days the final model learned from, so that a plan day outside it can be seen.
+    """
+    if fb.macro is None:
+        return None
+    src = mc.sources()
+
+    def at(o: int) -> dict:
+        day = first_start + dt.timedelta(days=7 * int(o))
+        last = mc.latest_usable(day)
+        return {"origin": int(o), "day": str(day), "latest_month": f"{last // 12}-{last % 12 + 1:02d}",
+                "values": [float(v) for v in fb.macro[int(o)]]}
+
+    seen = fb.macro[cfg.model.first_origin : fb.T]
+    return {
+        "database": src["database"], "retrieved": src["retrieved"], "terms": src["terms"], "lag_months": mc.LAG_MONTHS,
+        "series": src["series"], "names": list(mc.NAMES),
+        "plan": at(fb.T), "tests": [at(o) for o in origins],
+        "training": {"first": at(cfg.model.first_origin)["day"], "last": at(fb.T - 1)["day"],
+                     "low": [float(v) for v in seen.min(axis=0)], "high": [float(v) for v in seen.max(axis=0)]},
+    }
 
 
 # --------------------------------------------------------------------------- accuracy
@@ -1039,7 +1092,10 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
         "model": {
             "features": len(names), "feature_names": names, "feature_groups": groups,
             # every group the model could be given, with its number of variables (a calibration may use fewer)
-            "groups_available": {g: len(cols) for g, cols in ym.group_columns(fb.names).items()},
+            "groups_available": {**{g: len(cols) for g, cols in ym.group_columns(fb.names).items()}, "macro": len(mc.NAMES)},
+            # the macro-economic series a calibration read, as it read them; null when it reads none
+            "macro": macro_block(fb, first_start.date() if hasattr(first_start, "date") else first_start,
+                                 [int(o) for o in sh["origins"]], cfg),
             "importance": importance,
             "rows_final": int(fc["rows_final"]), "rows_folds": [int(v) for v in fc["rows_folds"]],
             "min_history": ym.MIN_HISTORY,

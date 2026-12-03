@@ -149,7 +149,7 @@ def test_default_choices_leave_the_cache_identity_as_it_was():
 
 
 def test_choices_are_checked_and_put_in_one_order():
-    assert ym.ModelConfig().learner == ym.LEARNERS[0] and ym.ModelConfig().groups == tuple(ym.GROUPS)
+    assert ym.ModelConfig().learner == ym.LEARNERS[0] and ym.ModelConfig().groups == ym.BASE_GROUPS
     assert ym.ModelConfig(groups=("events", "level")).groups == ("level", "events")
     for bad in ({"learner": "lightgbm"}, {"groups": ()}, {"groups": ("level", "weather")}, {"groups": ("level", "level")}):
         with pytest.raises(ValueError):

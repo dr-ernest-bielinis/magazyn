@@ -1,2 +1,2 @@
 """magazyn: order plan for the next 52 weeks, and the analyses behind it."""
-__version__ = "0.7.0"
+__version__ = "0.8.0"

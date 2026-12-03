@@ -25,6 +25,9 @@ between them and the app is written again here, in its own words:
                             the final model, on every year of the past
     the fit                 the final model's one-week-ahead values against the sales of the whole past,
                             and the count of its training rows
+    macro-economic series   for a calibration that reads them: the checksums of the three files, the last month
+                            published on the day of the plan and of every test, and the four variables on
+                            those days, computed again from the files with the publication rule
     the calibration         which forecasts the plan line is made of, as the settings say; with --record,
                             the record the workbench shows against plan.json and the means of its tests
 
@@ -40,6 +43,7 @@ on a second run).
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
 import json
 import math
@@ -679,6 +683,42 @@ def main(m5: Path, res_dir: Path, cache_dir: Path | None = None, record_path: Pa
         rep.check(f"{key}: expected", money[key][0], summary[f"{key}_expected"], tol=1e-7)
         rep.check(f"{key}: realised", money[key][1], summary[f"{key}_realised"], tol=1e-7)
 
+    # ---- the macro-economic variables, written again ---------------------------------------------
+    macro = R["model"].get("macro")
+    if macro:
+        print("Macro-economic variables")
+        folder = Path(__file__).resolve().parent.parent / "src" / "magazyn" / "assets" / "macro"
+        monthly = {}
+        for entry in macro["series"]:
+            data = (folder / f"{entry['id']}.csv").read_bytes()
+            rep.check(f"macro: checksum of {entry['id']}.csv", hashlib.sha256(data).hexdigest(), entry["sha256"])
+            frame = pd.read_csv(io.BytesIO(data), parse_dates=["observation_date"])
+            monthly[entry["id"]] = pd.Series(frame[entry["id"]].to_numpy(dtype=float), index=frame["observation_date"].dt.to_period("M"))
+        rate, prices, fuel = monthly["UNRATENSA"], monthly["CPIAUCNS"], monthly["GASREGM"]
+        variables = pd.DataFrame({
+            "macro_unemployment_yoy": rate.rolling(3).mean() - rate.rolling(3).mean().shift(12),
+            "macro_inflation_yoy": prices / prices.shift(12) - 1,
+            "macro_fuel_yoy": np.log(fuel / fuel.shift(12)),
+            "macro_fuel_quarter": np.log(fuel.rolling(3).mean() / fuel.rolling(3).mean().shift(3)),
+        })
+        rep.check("macro: the variables, in order", " ".join(variables.columns), " ".join(macro["names"]))
+        lag = 2  # a month's value is used from the first day of the second month after it
+        rep.check("macro: months between a value and its first use", lag, macro["lag_months"])
+
+        def published_by(o: int) -> pd.Period:
+            """The last month whose value was out on the day a plan is drawn after o weeks."""
+            return pd.Period(first_day + dt.timedelta(days=7 * o), freq="M") - lag
+
+        for name, o, theirs in [("the plan", T, macro["plan"])] + [(f"test from week {o + 1}", o, macro["tests"][k]) for k, o in enumerate(origins)]:
+            rep.check(f"macro, {name}: day", str(first_day + dt.timedelta(days=7 * o)), theirs["day"])
+            rep.check(f"macro, {name}: last month published", str(published_by(o)), theirs["latest_month"])
+            rep.same(f"macro, {name}: the variables", variables.loc[published_by(o)].to_numpy(), theirs["values"], tol=1e-12)
+        learned = np.vstack([variables.loc[published_by(o)].to_numpy() for o in range(cfg["model"]["first_origin"], T)])
+        rep.same("macro: lowest values the final model learned from", learned.min(axis=0), macro["training"]["low"], tol=1e-12)
+        rep.same("macro: highest values the final model learned from", learned.max(axis=0), macro["training"]["high"], tol=1e-12)
+    rep.check("macro-economic series are published exactly when the calibration reads them",
+              "yes" if bool(macro) == ("macro" in cfg["model"]["groups"]) else "no", "yes")
+
     # ---- the record of the calibration, as the workbench shows it ---------------------------
     record = None
     if record_path is not None:
@@ -693,12 +733,15 @@ def main(m5: Path, res_dir: Path, cache_dir: Path | None = None, record_path: Pa
         rep.check("record: written for this run", R["meta"]["generated"], record["generated"])
         rep.check("record: algorithm, groups and line", " ".join([record["learner"], *record["groups"], *record["line"]]),
                   " ".join([cfg["model"]["learner"], *cfg["model"]["groups"], *chosen]))
+        described = ("level", "assortment", "season", "climate", "events", "calendar", "macro")  # the groups the client app has words for
         blocked = [name for name, differs in (("learner", cfg["model"]["learner"] != "boosting_poisson"),
-                                              ("line", chosen != ["model", "copy", "season"])) if differs]
+                                              ("line", chosen != ["model", "copy", "season"]),
+                                              ("variables", any(g not in described for g in cfg["model"]["groups"]))) if differs]
         rep.check("record: what keeps it out of the client app", " ".join(blocked), " ".join(record["blocked"]))
         rep.check("record: the same in plan.json", " ".join(cal["blocked"]), " ".join(record["blocked"]))
         rep.check("record: variables", sum(R["model"]["feature_groups"].values()), record["model"]["features"])
         rep.check("record: groups of variables", " ".join(R["model"]["feature_groups"]), " ".join(record["groups"]))
+        rep.check("record: macro-economic series and their values", json.dumps(macro, sort_keys=True), json.dumps(record["model"].get("macro"), sort_keys=True))
         rep.check("record: tests", len(R["model"]["folds"]), len(record["tests"]["folds"]))
         half = len(R["model"]["folds"]) // 2
         rep.check("record: tests that decide between approaches", half, record["tests"]["choice_folds"])

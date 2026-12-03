@@ -1,6 +1,6 @@
 "use strict";
 /* Magazyn: the workbench of the model.
-   The page shows the records of the calibrations measured so far and writes the settings of a new run.
+   The page shows the records of the calibrations measured so far and writes the configuration of a new run.
    It computes nothing: every number comes from a record, and a record is an extract of results that a second
    implementation reproduced. A run is started on GitHub; merging its proposal is the approval. */
 const W = JSON.parse(document.getElementById("data").textContent);
@@ -34,7 +34,9 @@ const F = {
   int: v => (missing(v) ? DASH : tidy(nf(0).format(Math.round(v) + 0))),
   dec: (v, d = 1) => (missing(v) ? DASH : tidy(nf(d).format(v))),
   pct: (v, d = 1) => (missing(v) ? DASH : tidy(nf(d).format(v * 100)) + "%"),
-  points: v => (missing(v) ? DASH : (v > 0 ? "+" : "") + tidy(nf(1).format(v * 100)) + NB + L("pkt proc.", "points")),
+  points: v => (missing(v) ? DASH : (v > 0 ? "+" : "") + tidy(nf(1).format(v * 100)) + NB + L("pkt proc.", "pp")),
+  signedDec: (v, d = 1) => (missing(v) ? DASH : (v > 0 ? "+" : "") + tidy(nf(d).format(v))),
+  signedPct: (v, d = 1) => (missing(v) ? DASH : (v > 0 ? "+" : "") + tidy(nf(d).format(v * 100)) + "%"),
 };
 function plForm(n, one, few, many) {
   const a = Math.abs(n) % 100, b = a % 10;
@@ -42,12 +44,11 @@ function plForm(n, one, few, many) {
 }
 const nOf = (n, pl, en) => F.int(n) + NB + L(plForm(n, ...pl), n === 1 ? en[0] : en[1]);
 const nProducts = n => nOf(n, ["produkt", "produkty", "produktów"], ["product", "products"]);
-const nTests = n => nOf(n, ["test", "testy", "testów"], ["test", "tests"]);
-const nVariables = n => nOf(n, ["zmienna", "zmienne", "zmiennych"], ["variable", "variables"]);
-const nGroups = n => nOf(n, ["grupa", "grupy", "grup"], ["group", "groups"]);
+const nFolds = n => nOf(n, ["fold", "foldy", "foldów"], ["fold", "folds"]);
+const nPredictors = n => nOf(n, ["predyktor", "predyktory", "predyktorów"], ["predictor", "predictors"]);
 const inGroups = n => L(`w${NB}${F.int(n)}${NB}${n === 1 ? "grupie" : "grupach"}`, `in ${F.int(n)}${NB}${n === 1 ? "group" : "groups"}`);
 const nWeeks = n => nOf(n, ["tydzień", "tygodnie", "tygodni"], ["week", "weeks"]);
-const nApproaches = n => nOf(n, ["podejście", "podejścia", "podejść"], ["approach", "approaches"]);
+const nCalibrations = n => nOf(n, ["kalibracja", "kalibracje", "kalibracji"], ["calibration", "calibrations"]);
 const iso = s => { const [y, m, d] = s.slice(0, 10).split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
 const two = v => String(v).padStart(2, "0");
 const dNum = d => L(`${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}`,
@@ -81,6 +82,7 @@ const ICONS = {
   copy: '<rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 7V5.5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2V11a2 2 0 0 0 2 2H7"/>',
   up: '<path d="M10 16V4.5M5.5 9 10 4.5 14.5 9"/>',
   down: '<path d="M10 4v11.5M5.5 11l4.5 4.5 4.5-4.5"/>',
+  save: '<path d="M10 3.5v9M6 9l4 4 4-4M4 16.5h12"/>',
   client: '<rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/>',
 };
 function icon(name, size) {
@@ -101,6 +103,29 @@ function table(headers, rows, leftCols = 1, cls = "plain") {
 function card(title, sub, ...body) {
   return h("section", { class: "card" },
     h("header", {}, h("div", { class: "t" }, h("h2", { text: title }), sub ? h("p", { class: "sub", html: sub }) : null)), ...body);
+}
+
+/* ---------------------------------------------------------------- files made in the browser */
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = h("a", { href: url, download: name, style: "display:none" });
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+/* The registry as a table for further work: one row per calibration, full precision, dot decimals, comma separated. */
+const CSV_COLUMNS = [
+  ["id", r => r.id], ["learner", r => r.learner], ["groups", r => r.groups.join("+")], ["line", r => r.line.join("+")], ["predictors", r => r.model.features],
+  ["r2_product_year_validation", r => r.accuracy.year.choice.chosen], ["r2_product_year_holdout", r => r.accuracy.year.choice.confirmed],
+  ["r2_store_week_validation", r => r.accuracy.week.choice.chosen], ["r2_store_week_holdout", r => r.accuracy.week.choice.confirmed],
+  ["r2_product_year_all_folds", r => r.accuracy.year.test_r2], ["wape_product_year_all_folds", r => r.accuracy.year.test_wape],
+  ["r2_product_month_all_folds", r => r.accuracy.month.test_r2], ["r2_product_year_in_sample", r => r.accuracy.year.train_r2],
+  ["plan_units", r => r.plan.units], ["production", r => (r.id === W.selected ? 1 : 0)], ["deployable", r => (r.blocked.length ? 0 : 1)],
+  ["verified_values", r => r.checks.verify_plan.comparisons], ["mismatches", r => r.checks.verify_plan.differences],
+  ["computed", r => r.generated], ["version", r => r.version], ["settings", r => r.code],
+];
+function registryCsv(rows) {
+  const cell = v => (v == null ? "" : /[",\r\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  return [CSV_COLUMNS.map(c => c[0]), ...rows.map(r => CSV_COLUMNS.map(c => c[1](r)))].map(row => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }
 
 /* ---------------------------------------------------------------- drawer */
@@ -124,35 +149,75 @@ $("drClose").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", e => { if (e.key === "Escape" && drawer.classList.contains("on")) closeDrawer(); });
 
 /* ---------------------------------------------------------------- names
-   Every pair is [Polish, English]. */
+   Every pair is [Polish, English]. The page is written for the person who calibrates the model: the terms are
+   those of the trade (folds, validation, hold-out, in-sample), and a statement of an outcome is built from a record. */
 const LEARNER = {
   boosting_poisson: {
-    name: ["Drzewa wzmacniane, strata Poissona", "Boosted trees, Poisson loss"],
-    say: ["Kilkaset drzew decyzyjnych budowanych po kolei, każde poprawia błąd poprzednich. Uczy się mnożnika poziomu produktu ze stratą właściwą dla liczby sprzedanych sztuk; progi i zależności między zmiennymi znajduje sam.",
-      "A few hundred decision trees built one after another, each correcting the error of those before it. It learns a multiplier of the product's level with the loss that suits counts of units sold; it finds thresholds and interactions by itself."],
+    name: ["Gradient boosting drzew, strata Poissona", "Gradient-boosted trees, Poisson loss"],
+    say: ["Histogramowy gradient boosting drzew z dewiancją Poissona i łączem logarytmicznym. Nieliniowości i interakcje predyktorów bez specyfikacji; stała liczba iteracji, bez wczesnego zatrzymania.",
+      "Histogram-based gradient boosting of trees with the Poisson deviance and a log link. Non-linearities and interactions of the predictors need no specification; a fixed number of iterations, no early stopping."],
     refs: ["gbm", "trees", "sklearn"],
   },
   boosting_squared: {
-    name: ["Drzewa wzmacniane, błąd kwadratowy", "Boosted trees, squared error"],
-    say: ["Te same drzewa, uczone na zwykłym błędzie kwadratowym zamiast straty Poissona. Zestawienie obu pokazuje, ile daje sama strata dopasowana do liczby sztuk.",
-      "The same trees, trained on the plain squared error instead of the Poisson loss. Side by side the two show what the loss made for counts is worth on its own."],
+    name: ["Gradient boosting drzew, strata kwadratowa", "Gradient-boosted trees, squared loss"],
+    say: ["Te same drzewa i hiperparametry ze stratą kwadratową, bez funkcji łączącej; prognoza ujemna jest obcinana do zera. Ablacja funkcji straty.",
+      "The same trees and hyperparameters with the squared loss and no link function; a negative forecast is clipped at zero. An ablation of the loss function."],
     refs: ["gbm", "sklearn"],
   },
   glm_poisson: {
-    name: ["Regresja Poissona z karą grzbietową", "Poisson regression with a ridge penalty"],
-    say: ["Model liniowy na skali logarytmu: każda zmienna ma jeden współczynnik, który da się przeczytać. Prosty i przejrzysty punkt odniesienia: pokazuje, ile z trafności drzew bierze się z nieliniowości.",
-      "A model that is linear on the log scale: every variable has one coefficient that can be read. A simple, transparent point of reference: it shows how much of the trees' accuracy comes from non-linearity."],
+    name: ["GLM Poissona z karą L2", "Poisson GLM with an L2 penalty"],
+    say: ["Uogólniony model liniowy: rozkład Poissona, łącze logarytmiczne, kara grzbietowa. Predyktory liczbowe: imputacja medianą ze wskaźnikiem braku, winsoryzacja, standaryzacja; kategoryczne: kodowanie one-hot. Parametry przekształceń pochodzą wyłącznie ze zbioru uczącego. Liniowy punkt odniesienia dla drzew.",
+      "A generalised linear model: Poisson distribution, log link, ridge penalty. Numeric predictors: median imputation with a missing indicator, winsorising, standardisation; categorical ones: one-hot encoding. The parameters of every transformation come from the training set only. The linear baseline for the trees."],
     refs: ["glm", "ridge", "sklearn"],
   },
 };
 const MEMBER = {
-  model: { name: ["krzywa modelu", "the model's curve"], say: ["tygodnie tak, jak je przewiduje sam model", "the weeks as the model itself forecasts them"] },
-  copy: { name: ["zeszły rok na nowym kalendarzu", "last year on the new calendar"], say: ["tygodnie zeszłego roku, przesunięte tam, gdzie święta i dni SNAP wypadają w roku planu", "last year's weeks, moved to where holidays and SNAP days fall in the plan year"] },
-  season: { name: ["linia sezonu", "the season line"], say: ["typowy rok działu z regresji sezonu i kalendarza na całej przeszłości", "the department's typical year from the regression on season and calendar over the whole past"] },
+  model: { name: ["krzywa modelu", "model curve"],
+    say: ["prognozy tygodniowe modelu zsumowane w dziale", "the model's weekly forecasts summed over the department"] },
+  copy: { name: ["poprzedni rok na kalendarzu roku planu", "last year on the plan-year calendar"],
+    say: ["sprzedaż działu z poprzednich 52 tygodni pomnożona przez zmianę efektów kalendarza (wydarzenia, dni SNAP, dni zamknięcia) i przeskalowana do rocznej sumy modelu",
+      "the department's sales of the previous 52 weeks times the change of the calendar effects (events, SNAP days, closed days), scaled to the model's yearly total"] },
+  season: { name: ["linia sezonu", "season line"],
+    say: ["prognoza regresji harmonicznej ze zmiennymi kalendarza (kara grzbietowa na efektach wydarzeń), estymowanej na całej historii działu: udziały tygodni w rocznej sumie modelu",
+      "the forecast of a harmonic regression with calendar variables (ridge penalty on the event effects), estimated on the department's whole history: weekly shares of the model's yearly total"] },
 };
-const GROUP_SHORT = {
-  level: ["poziom i trend", "level and trend"], assortment: ["cena i asortyment", "price and assortment"], season: ["sezon", "season"],
-  climate: ["klimat", "climate"], events: ["święta i wydarzenia", "holidays and events"], calendar: ["kalendarz", "calendar"],
+/* What every group of predictors holds; the lists follow yearmodel.GROUPS and macro.NAMES. */
+const GROUP = {
+  level: { short: ["poziom i trend", "level and trend"],
+    say: ["poziom (średnia tygodniowa z 52 tyg.), średnie z 4, 13 i 26 tyg. oraz dwa ostatnie tygodnie względem poziomu, dynamika rok do roku (rok, kwartał), udział tygodni bez sprzedaży, współczynnik zmienności, wiek produktu, tygodnie od ostatniej sprzedaży, dynamika działu i sklepu",
+      "level (weekly mean of 52 weeks), means of 4, 13 and 26 weeks and the last two weeks relative to the level, year-on-year growth (year, quarter), share of weeks without a sale, coefficient of variation, product age, weeks since the last sale, growth of the department and of the store"] },
+  assortment: { short: ["cena i asortyment", "price and assortment"],
+    say: ["logarytm ceny, cena względem mediany działu, dział i kategoria (zmienne kategoryczne)", "log price, price relative to the department median, department and category (categorical)"] },
+  season: { short: ["sezon", "season"],
+    say: ["sprzedaż w tym samym tygodniu rok wcześniej (okna 1, 3, 5 i 13 tyg.) i dwa lata wcześniej, to samo dla działu i sklepu, położenie tygodnia sprzed roku względem głównych świąt, dzień roku, harmoniczne roku, miesiąc, horyzont",
+      "sales in the same week a year earlier (windows of 1, 3, 5 and 13 weeks) and two years earlier, the same for the department and the store, the position of last year's week relative to the major holidays, day of the year, yearly harmonics, month, horizon"] },
+  climate: { short: ["klimat", "climate"],
+    say: ["długość dnia, promieniowanie pozaziemskie i zmiana długości dnia na szerokości geograficznej sklepu (FAO-56); wielkości deterministyczne, bez prognozy pogody",
+      "day length, extraterrestrial radiation and the change of day length at the store's latitude (FAO-56); deterministic quantities, no weather forecast"] },
+  events: { short: ["święta i wydarzenia", "holidays and events"],
+    say: ["wskaźnik każdego wydarzenia kalendarza M5, liczba wydarzeń według typu, położenie tygodnia względem głównych świąt, dni zamknięcia sklepu",
+      "one indicator per event of the M5 calendar, event counts by type, the week's position relative to the major holidays, days the store is closed"] },
+  calendar: { short: ["kalendarz", "calendar"],
+    say: ["dni SNAP w tygodniu docelowym i w tym samym tygodniu rok wcześniej, dzień miesiąca", "SNAP days in the target week and in the same week a year earlier, day of the month"] },
+  macro: { short: ["makro", "macro"],
+    say: ["zmiana stopy bezrobocia rok do roku, inflacja CPI rok do roku, zmiana ceny benzyny rok do roku i kwartał do kwartału; wyłącznie wartości opublikowane przed dniem planu",
+      "year-on-year change of the unemployment rate, CPI inflation year on year, change of the gasoline price year on year and quarter on quarter; only values published before the plan day"] },
+};
+/* The macro-economic series (names beside the titles FRED gives them) and the predictors made of them (macro.py). */
+const SERIES = {
+  UNRATENSA: ["stopa bezrobocia", "unemployment rate"],
+  CPIAUCNS: ["wskaźnik cen konsumpcyjnych CPI-U, wszystkie pozycje", "consumer price index CPI-U, all items"],
+  GASREGM: ["cena detaliczna benzyny regular", "retail price of regular gasoline"],
+};
+const MACRO = {
+  macro_unemployment_yoy: { series: "UNRATENSA", formula: "ū[L−2..L] − ū[L−14..L−12]", show: v => F.signedDec(v * 1, 2) + NB + L("pkt proc.", "pp"),
+    say: ["średnia stopa bezrobocia z trzech miesięcy do L minus ta sama średnia rok wcześniej", "mean unemployment rate of the three months to L minus the same mean a year earlier"] },
+  macro_inflation_yoy: { series: "CPIAUCNS", formula: "CPI[L] / CPI[L−12] − 1", show: v => F.signedPct(v, 2),
+    say: ["wskaźnik cen miesiąca L względem wskaźnika sprzed dwunastu miesięcy, minus 1", "the price index of month L over the index twelve months earlier, minus 1"] },
+  macro_fuel_yoy: { series: "GASREGM", formula: "ln(P[L] / P[L−12])", show: v => F.signedDec(v, 3),
+    say: ["logarytm ceny benzyny w miesiącu L względem ceny sprzed dwunastu miesięcy", "log of the gasoline price in month L over the price twelve months earlier"] },
+  macro_fuel_quarter: { series: "GASREGM", formula: "ln(P̄[L−2..L] / P̄[L−5..L−3])", show: v => F.signedDec(v, 3),
+    say: ["logarytm średniej ceny z trzech miesięcy do L względem średniej z trzech poprzednich", "log of the mean price of the three months to L over the mean of the three before them"] },
 };
 const REFS = {
   m5: ["Makridakis S., Spiliotis E., Assimakopoulos V. (2022). M5 accuracy competition: Results, findings, and conclusions. International Journal of Forecasting, 38(4), 1346–1364.", "https://doi.org/10.1016/j.ijforecast.2021.11.013"],
@@ -166,40 +231,55 @@ const REFS = {
   tashman: ["Tashman L.J. (2000). Out-of-sample tests of forecasting accuracy: An analysis and review. International Journal of Forecasting, 16(4), 437–450.", "https://doi.org/10.1016/S0169-2070(00)00065-0"],
   cv: ["Bergmeir C., Benítez J.M. (2012). On the use of cross-validation for time series predictor evaluation. Information Sciences, 191, 192–213.", "https://doi.org/10.1016/j.ins.2011.12.028"],
 };
+/* The macro-economic series are cited as FRED asks: agency, title, series, database, address, day of retrieval. */
+const fredCitation = s => `${s.source}, ${s.title} [${s.id}], ${L("pobrano z", "retrieved from")} FRED, Federal Reserve Bank of St. Louis; ${s.page}, ${dLong(iso(W.macro.retrieved))}.`;
 const refItem = k => h("li", {}, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null);
-const refs = (...keys) => [head3(L("Źródła", "Sources")), h("ol", { class: "refs" }, ...keys.map(refItem))];
+const refs = (...keys) => [head3(L("Literatura", "References")), h("ol", { class: "refs" }, ...keys.map(refItem))];
 
 const learnerName = key => pick(LEARNER[key].name);
-const groupName = key => pick(NAMES.group[key]);
-const ALL_GROUPS = Object.keys(OPT.groups);
+const upper = text => text.replace(/^./, c => c.toUpperCase());
+const groupName = key => upper(pick(GROUP[key].short));
+const ALL_GROUPS = Object.keys(OPT.groups), BASE_GROUPS = ALL_GROUPS.filter(g => OPT.base.includes(g));
 function groupsText(groups) {
-  const out = ALL_GROUPS.filter(g => !groups.includes(g));
-  if (!out.length) return L(`wszystkie grupy zmiennych (${ALL_GROUPS.length})`, `all ${ALL_GROUPS.length} groups of variables`);
-  return L(`bez grup: ${out.map(g => GROUP_SHORT[g][0]).join(", ")}`, `without: ${out.map(g => GROUP_SHORT[g][1]).join(", ")}`);
+  const out = BASE_GROUPS.filter(g => !groups.includes(g)), extra = ALL_GROUPS.filter(g => !BASE_GROUPS.includes(g) && groups.includes(g));
+  const plus = extra.map(g => " + " + pick(GROUP[g].short)).join("");
+  if (out.length === BASE_GROUPS.length) return L("predyktory: ", "predictors: ") + extra.map(g => pick(GROUP[g].short)).join(" + ");
+  if (!out.length) return L(`predyktory: ${BASE_GROUPS.length} grup bazowych`, `predictors: the ${BASE_GROUPS.length} base groups`) + plus;
+  const withExtra = extra.length ? L("; dodatkowo: ", "; added: ") + extra.map(g => pick(GROUP[g].short)).join(", ") : "";
+  return L(`predyktory bazowe bez: ${out.map(g => GROUP[g].short[0]).join(", ")}`, `base predictors without: ${out.map(g => GROUP[g].short[1]).join(", ")}`) + withExtra;
 }
 function lineText(line) {
-  if (line.length === OPT.members.length) return L(`linia tygodni: średnia ${line.length} prognoz`, `weekly line: mean of the ${line.length} forecasts`);
-  return L("linia tygodni: ", "weekly line: ") + line.map(m => pick(MEMBER[m].name)).join(" + ");
+  if (line.length === OPT.members.length) return L(`profil tygodniowy: średnia ${line.length} prognoz`, `weekly profile: mean of ${line.length} forecasts`);
+  return L("profil tygodniowy: ", "weekly profile: ") + line.map(m => pick(MEMBER[m].name)).join(" + ");
 }
 const variablesOf = groups => groups.reduce((n, g) => n + OPT.groups[g], 0);
 const codeOf = p => `learner=${p.learner};groups=${ALL_GROUPS.filter(g => p.groups.includes(g)).join(",")};line=${OPT.members.filter(m => p.line.includes(m)).join(",")}`;
-// what keeps a choice out of the client app: the same two questions the pipeline asks (planrun.publishable)
-const blockedOf = p => [p.learner !== OPT.client.learner && "learner", OPT.members.filter(m => p.line.includes(m)).join() !== OPT.client.line.join() && "line"].filter(Boolean);
+// what keeps a configuration out of the client app: the questions the pipeline asks (planrun.publishable)
+const blockedOf = p => [p.learner !== OPT.client.learner && "learner", OPT.members.filter(m => p.line.includes(m)).join() !== OPT.client.line.join() && "line",
+  p.groups.some(g => !OPT.client.groups.includes(g)) && "variables"].filter(Boolean);
 const recordOf = code => RECORDS.find(r => r.code === code);
 const isNow = r => r.id === W.selected;
 const stateName = () => ({ CA: L("Kalifornia", "California"), TX: L("Teksas", "Texas"), WI: "Wisconsin" }[NOW.data.state] || NOW.data.state);
 const githubRun = () => `https://github.com/${W.repository}/actions/workflows/${W.workflow}`;
 const blockedText = blocked => [
-  blocked.includes("learner") && L("Aplikacja klienta opisuje słowami i równaniami drzewa wzmacniane ze stratą Poissona. Inny algorytm można tu zmierzyć i porównać; jej inputem zostanie dopiero wtedy, gdy dostanie w niej własny opis.",
-    "The client app explains boosted trees with a Poisson loss, in words and equations. Another algorithm can be measured and compared here; it becomes the app's input only once the app has a description of its own for it."),
-  blocked.includes("line") && L("Aplikacja klienta opisuje linię tygodni jako średnią trzech prognoz. Inny skład linii można tu zmierzyć i porównać.",
-    "The client app explains the weekly line as the mean of three forecasts. Another make-up of the line can be measured and compared here."),
+  blocked.includes("learner") && L("Bramka wdrożenia: aplikacja klienta dokumentuje gradient boosting ze stratą Poissona (równania, karta modelu). Inny estymator pozostaje eksperymentem do czasu dodania jego dokumentacji w aplikacji klienta.",
+    "Deployment gate: the client app documents gradient boosting with the Poisson loss (equations, model card). Another estimator stays an experiment until the client app has its documentation."),
+  blocked.includes("line") && L("Bramka wdrożenia: aplikacja klienta dokumentuje profil tygodniowy jako średnią trzech prognoz. Inny skład pozostaje eksperymentem.",
+    "Deployment gate: the client app documents the weekly profile as the mean of three forecasts. Another composition stays an experiment."),
+  blocked.includes("variables") && L("Bramka wdrożenia: aplikacja klienta nie dokumentuje jednej z wybranych grup predyktorów. Konfiguracja pozostaje eksperymentem.",
+    "Deployment gate: the client app does not document one of the selected predictor groups. The configuration stays an experiment."),
 ].filter(Boolean).join(" ");
 
 /* ---------------------------------------------------------------- measures of a record */
 const CHOICE = NOW.tests.choice_folds, N_TESTS = NOW.tests.folds.length;
+const FOLD_STEP = N_TESTS > 1 ? NOW.tests.folds[1].origin - NOW.tests.folds[0].origin : null;
 const choiceSpan = () => span(NOW.tests.folds[0].plan_start, NOW.tests.folds[CHOICE - 1].plan_start);
 const laterSpan = () => span(NOW.tests.folds[CHOICE].plan_start, NOW.tests.folds[N_TESTS - 1].plan_start);
+const M = {  // the names of the measures, one wording everywhere
+  year: () => L("R² · produkt × rok", "R² · product-year"), month: () => L("R² · produkt × miesiąc", "R² · product-month"),
+  week: () => L("R² · sklep × tydzień", "R² · store-week"), valid: () => L("walidacja", "validation"), hold: () => "hold-out", inSample: () => "in-sample",
+  InSample: () => "In-sample",  // at the start of a sentence or in a header
+};
 const COLUMNS = [
   { key: "year_chosen", get: r => r.accuracy.year.choice.chosen },
   { key: "year_later", get: r => r.accuracy.year.choice.confirmed },
@@ -210,13 +290,13 @@ const COLUMNS = [
   { key: "plan", get: r => r.plan.units },
 ];
 const column = key => COLUMNS.find(c => c.key === key);
-/* The table can be narrowed to one question: the approaches that differ from the one selected now in one choice only. */
+/* The registry can be narrowed to one ablation: the calibrations that differ from production in one choice only. */
 const same = (a, b) => a.join() === b.join();
 const QUESTIONS = {
   all: { name: () => L("Wszystkie", "All"), keep: () => true },
   learner: { name: () => L("Algorytm", "Algorithm"), keep: r => same(r.groups, NOW.groups) && same(r.line, NOW.line) },
-  groups: { name: () => L("Zmienne", "Variables"), keep: r => r.learner === NOW.learner && same(r.line, NOW.line) },
-  line: { name: () => L("Linia tygodni", "Weekly line"), keep: r => r.learner === NOW.learner && same(r.groups, NOW.groups) },
+  groups: { name: () => L("Predyktory", "Predictors"), keep: r => r.learner === NOW.learner && same(r.line, NOW.line) },
+  line: { name: () => L("Profil tygodniowy", "Weekly profile"), keep: r => r.learner === NOW.learner && same(r.groups, NOW.groups) },
 };
 const asked = () => RECORDS.filter(QUESTIONS[state.question].keep);
 function sortedRecords() {
@@ -229,141 +309,172 @@ const approach = r => `${learnerName(r.learner)}; ${groupsText(r.groups)}; ${lin
 /* ---------------------------------------------------------------- pieces shared by the views */
 function chips(r) {
   return [
-    isNow(r) && h("span", { class: "chip now" }, h("i"), L("wybrane teraz", "selected now")),
-    !isNow(r) && !r.blocked.length && h("span", { class: "chip plan" }, L("może zasilić aplikację klienta", "can feed the client app")),
-    !isNow(r) && r.blocked.length > 0 && h("span", { class: "chip" }, L("tylko pomiar", "measured only")),
+    isNow(r) && h("span", { class: "chip now" }, h("i"), L("produkcja", "production")),
+    !isNow(r) && !r.blocked.length && h("span", { class: "chip plan" }, L("wdrażalna", "deployable")),
+    !isNow(r) && r.blocked.length > 0 && h("span", { class: "chip" }, L("eksperyment", "experiment")),
   ];
 }
 function specRows(r) {
-  const s = r.model.spec, m = r.model;
+  const s = r.model.spec, m = r.model, mono = text => h("code", { text });
+  const params = s.trees != null
+    ? [`max_iter=${s.trees}`, `learning_rate=${s.learning_rate}`, `max_leaf_nodes=${s.max_leaf_nodes}`, `min_samples_leaf=${s.min_samples_leaf}`, `l2_regularization=${s.l2_regularization}`, `max_bins=${s.max_bins}`, `random_state=${s.seed}`]
+    : [`alpha=${s.alpha}`, `solver=${s.solver}`, `max_iter=${s.max_iter}`];
   const rows = [
-    [L("Algorytm", "Algorithm"), learnerName(r.learner), `${s.library} ${s.version} · ${s.estimator}`],
-    s.trees != null && [L("Drzewa", "Trees"), F.int(s.trees), L(`do ${s.max_leaf_nodes} liści, co najmniej ${s.min_samples_leaf} przykładów w liściu`, `up to ${s.max_leaf_nodes} leaves, at least ${s.min_samples_leaf} examples per leaf`)],
-    s.trees != null && [L("Tempo uczenia", "Learning rate"), F.dec(s.learning_rate, 2), L(`regularyzacja L2: ${F.dec(s.l2_regularization, 0)}`, `L2 regularisation: ${F.dec(s.l2_regularization, 0)}`)],
-    s.alpha != null && [L("Kara grzbietowa", "Ridge penalty"), F.dec(s.alpha, 3), L(`metoda: ${s.solver}, najwyżej ${s.max_iter} kroków`, `solver: ${s.solver}, at most ${s.max_iter} steps`)],
-    s.tail != null && [L("Wartości skrajne", "Extreme values"), F.pct(s.tail, 1), L("tyle wierszy z każdego końca zmiennej jest ściągane do wartości brzegowej", "this share of the rows at each end of a variable is pulled in to the value at its edge")],
-    [L("Strata", "Loss"), s.loss === "poisson" ? L("Poissona", "Poisson") : L("błąd kwadratowy", "squared error"), s.link === "log" ? L("łącze logarytmiczne: prognoza zawsze dodatnia", "log link: a forecast is always positive") : L("bez łącza; prognoza ujemna staje się zerem", "no link; a negative forecast becomes zero")],
-    [L("Zmienne", "Variables"), F.int(m.features), inGroups(Object.keys(m.feature_groups).length)],
-    [L("Dane uczące", "Training data"), F.int(m.rows), L(`wierszy z ${F.int(m.rows_possible)} możliwych; model końcowy uczy się na wszystkich ${r.data.weeks} tygodniach danych`, `rows of ${F.int(m.rows_possible)} possible; the final model learns from all ${r.data.weeks} weeks of the data`)],
-    [L("Linia tygodni", "Weekly line"), L(`${r.line.length} z ${OPT.members.length} prognoz`, `${r.line.length} of ${OPT.members.length} forecasts`), r.line.map(k => pick(MEMBER[k].name)).join(" + ")],
-    [L("Górna granica prognozy", "Upper bound on a forecast"), `${F.dec(m.guard.factor, 0)} × ${L("rekord tygodnia", "the record week")}`, L(`zmieniła ${F.int(m.guard.test_weeks)} z ${F.int(m.guard.test_of_weeks)} prognoz w testach, ${F.int(m.guard.plan_weeks)} w planie`, `changed ${F.int(m.guard.test_weeks)} of ${F.int(m.guard.test_of_weeks)} forecasts in the tests, ${F.int(m.guard.plan_weeks)} in the plan`)],
+    [L("Estymator", "Estimator"), s.estimator, `${s.library} ${s.version}`],
+    [L("Funkcja straty", "Loss"), s.loss === "poisson" ? L("dewiancja Poissona", "Poisson deviance") : L("błąd kwadratowy", "squared error"),
+      s.link === "log" ? L("łącze logarytmiczne", "log link") : L("bez łącza; prognoza ujemna obcinana do zera", "no link; a negative forecast is clipped at zero")],
+    [L("Zmienna celu", "Target"), L("sprzedaż ÷ poziom", "sales ÷ level"), L("sprzedaż tygodniowa względem średniej tygodniowej produktu z 52 tyg. przed originem; waga wiersza = poziom", "weekly sales relative to the product's weekly mean of the 52 weeks before the origin; row weight = level")],
+    [L("Predyktory", "Predictors"), F.int(m.features), inGroups(Object.keys(m.feature_groups).length)],
+    [L("Hiperparametry", "Hyperparameters"), mono(params.join(" · ")), null, "wide"],
+    s.tail != null && [L("Winsoryzacja", "Winsorising"), `${F.pct(s.tail, 1)} / ${F.pct(1 - s.tail, 1)}`, L("kwantyle zbioru uczącego, do których ściągane są wartości skrajne", "the training-set quantiles extreme values are pulled in to")],
+    [L("Zbiór uczący", "Training set"), F.int(m.rows), L(`wierszy z ${F.int(m.rows_possible)} możliwych; model końcowy: wszystkie ${nWeeks(r.data.weeks)} danych`, `rows of ${F.int(m.rows_possible)} possible; final model: all ${nWeeks(r.data.weeks)} of the data`)],
+    [L("Profil tygodniowy", "Weekly profile"), L(`średnia ${r.line.length} z ${OPT.members.length} prognoz`, `mean of ${r.line.length} of ${OPT.members.length} forecasts`), r.line.map(k => pick(MEMBER[k].name)).join(" + ")],
+    [L("Ograniczenie prognozy", "Forecast cap"), `${F.dec(m.guard.factor, 0)} × max`, L(`krotność najwyższej sprzedaży tygodniowej produktu przed originem; aktywne w ${F.int(m.guard.test_weeks)} z ${F.int(m.guard.test_of_weeks)} prognoz tygodniowych foldów i w ${F.int(m.guard.plan_weeks)} prognozach planu`,
+      `multiple of the product's highest weekly sales before the origin; binding in ${F.int(m.guard.test_weeks)} of ${F.int(m.guard.test_of_weeks)} weekly forecasts of the folds and in ${F.int(m.guard.plan_weeks)} of the plan`)],
   ].filter(Boolean);
-  return h("div", { class: "facts spec" }, ...rows.map(([name, value, note]) => h("div", {}, h("span", { text: name }), h("b", { text: value }), h("small", { text: note }))));
+  return h("div", { class: "facts spec" }, ...rows.map(([name, value, note, cls]) => h("div", { class: cls }, h("span", { text: name }), h("b", {}, value), note ? h("small", {}, note) : null)));
 }
+const importanceOf = (r, g) => (r.model.importance[g] && !missing(r.model.importance[g].product_week) ? r.model.importance[g].product_week : null);
 function groupsTable(r) {
-  return table([L("Grupa zmiennych", "Group of variables"), L("Zmienne", "Variables"), L("Wzrost błędu po wymieszaniu", "Rise of the error when shuffled")],
-    Object.entries(r.model.feature_groups).map(([g, n]) => [groupName(g), F.int(n), r.model.importance[g] && !missing(r.model.importance[g].product_week) ? (r.model.importance[g].product_week > 0 ? "+" : "") + F.pct(r.model.importance[g].product_week, 1) : DASH]));
+  return table([L("Grupa predyktorów", "Predictor group"), L("Predyktory", "Predictors"), L("Ważność permutacyjna", "Permutation importance")],
+    Object.entries(r.model.feature_groups).map(([g, n]) => [groupName(g), F.int(n), importanceOf(r, g) == null ? DASH : F.signedPct(importanceOf(r, g), 1)]));
 }
-const importanceNote = () => para(L("Wzrost błędu: o ile rośnie błąd prognoz ostatniego testu (produkt-tydzień), gdy wartości grupy zostaną losowo wymieszane między wierszami. Wartość bliska zeru oznacza, że model z grupy prawie nie korzysta.",
-  "Rise of the error: how much the error of the last test's forecasts (product-week) grows when the values of a group are shuffled across rows. A value close to zero means the model hardly uses the group."));
+const importanceNote = r => para(L(
+  `Ważność permutacyjna: względny wzrost WAPE (produkt × tydzień) prognoz najnowszego foldu po łącznej permutacji kolumn grupy między wierszami.${r.model.macro ? " Predyktory makro są stałe w obrębie jednego planu, dlatego zamiast permutacji podstawiane są ich wartości z losowych wcześniejszych dni planu." : ""}`,
+  `Permutation importance: the relative rise of the WAPE (product-week) of the most recent fold's forecasts when the columns of a group are permuted jointly across rows.${r.model.macro ? " The macro predictors are constant within one plan, so their values from random earlier plan days are substituted instead of a permutation." : ""}`));
 function testsTable(r, against) {
   const other = against && against.id !== r.id ? against : null;
-  const head = [L("Plan od", "Plan from"), L("Produkty", "Products"), L("R² roku produktu", "R² of the product-year"), other && L("wybrane teraz", "selected now"),
-    L("R² tygodni sklepu", "R² of the store's weeks"), other && L("wybrane teraz", "selected now")].filter(Boolean);
+  const head = [L("Fold: start planu", "Fold: plan start"), L("Produkty", "Products"), M.year(), other && L("produkcja", "production"), M.week(), other && L("produkcja", "production")].filter(Boolean);
   const rows = r.tests.folds.map((f, k) => [
     [h("i", { class: "mark" + (k < r.tests.choice_folds ? "" : " later") }), dNum(iso(f.plan_start))], F.int(f.n), F.pct(f.year_r2),
     other && F.pct(other.tests.folds[k].year_r2), F.pct(f.week_r2), other && F.pct(other.tests.folds[k].week_r2)].filter(c => c !== null && c !== false));
   return [table(head, rows), testsKey(r)];
 }
 const testsKey = r => h("div", { class: "tests-key", style: "padding-left:0;padding-top:10px" },
-  h("span", {}, h("i"), L(`testy wyboru (${r.tests.choice_folds})`, `tests of the choice (${r.tests.choice_folds})`)),
-  h("span", {}, h("i", { class: "later" }), L(`późniejsze testy (${r.tests.folds.length - r.tests.choice_folds})`, `later tests (${r.tests.folds.length - r.tests.choice_folds})`)));
+  h("span", {}, h("i"), `${M.valid()} (${r.tests.choice_folds})`),
+  h("span", {}, h("i", { class: "later" }), `${M.hold()} (${r.tests.folds.length - r.tests.choice_folds})`));
 function checksText(r) {
   const c = r.checks.verify_plan;
-  return L(`Druga, niezależna implementacja policzyła wyniki od nowa z surowych plików i porównała ${F.int(c.comparisons)} liczb z zapisem: ${F.int(c.differences)} różnic.`,
-    `A second, independent implementation computed the results again from the raw files and compared ${F.int(c.comparisons)} numbers with the record: ${F.int(c.differences)} differences.`);
+  return L(`Weryfikacja: niezależna reimplementacja (numpy, pandas; bez kodu pakietu) odtworzyła z surowych plików ${F.int(c.comparisons)} wartości zapisu kalibracji. Rozbieżności: ${F.int(c.differences)}.`,
+    `Verification: an independent reimplementation (numpy, pandas; none of the package's code) reproduced ${F.int(c.comparisons)} values of the calibration record from the raw files. Mismatches: ${F.int(c.differences)}.`);
+}
+/* The macro-economic predictors of one calibration: what entered the plan, and the range the final model learned from. */
+function macroTable(r) {
+  const m = r.model.macro, month = s => `${s.slice(5)}.${s.slice(0, 4)}`;
+  return [
+    table([L("Predyktor", "Predictor"), L(`Plan ${dNum(iso(m.plan.day))}`, `Plan of ${dNum(iso(m.plan.day))}`), L("Zakres w zbiorze uczącym", "Range in the training set")],
+      m.names.map((name, j) => [h("code", { text: name }), MACRO[name].show(m.plan.values[j]), `${MACRO[name].show(m.training.low[j])} ${L("do", "to")} ${MACRO[name].show(m.training.high[j])}`])),
+    para(L(`Ostatni miesiąc dostępny w dniu planu: ${month(m.plan.latest_month)} (opóźnienie publikacyjne: ${m.lag_months} mies.). Źródło: ${m.database}, stan bazy z ${dNum(iso(m.retrieved))}; serie ${m.series.map(s => s.id).join(", ")}.`,
+      `The latest month available on the plan day: ${month(m.plan.latest_month)} (publication lag: ${m.lag_months} months). Source: ${m.database}, vintage of ${dNum(iso(m.retrieved))}; series ${m.series.map(s => s.id).join(", ")}.`)),
+  ];
+}
+function accuracySummary(r) {
+  const a = r.accuracy, n = r.tests.folds.length;
+  return para(L(
+    `Wszystkie foldy (${n}), wartości łączne: ${M.year()} ${F.pct(a.year.test_r2)}, WAPE ${F.pct(a.year.test_wape)}; ${M.month()} ${F.pct(a.month.test_r2)} (${M.inSample()} ${F.pct(a.month.train_r2)}). Sklep × tydzień: MAPE ${F.pct(a.week.test_mape)}, błąd sumy rocznej ${F.pct(a.week.test_year_error)} (${M.inSample()} ${F.pct(a.week.train_year_error)}). Benchmark naiwny (ilość z poprzednich 52 tyg.) na produktach z pełnym rokiem historii: R² ${F.pct(a.year.last_year_r2)}; model na tych samych produktach: ${F.pct(a.year.comparable_r2)}.`,
+    `All folds (${n}), pooled values: ${M.year()} ${F.pct(a.year.test_r2)}, WAPE ${F.pct(a.year.test_wape)}; ${M.month()} ${F.pct(a.month.test_r2)} (${M.inSample()} ${F.pct(a.month.train_r2)}). Store-week: MAPE ${F.pct(a.week.test_mape)}, error of the yearly total ${F.pct(a.week.test_year_error)} (${M.inSample()} ${F.pct(a.week.train_year_error)}). Naive benchmark (the quantity of the previous 52 weeks) on products with a full year of history: R² ${F.pct(a.year.last_year_r2)}; the model on the same products: ${F.pct(a.year.comparable_r2)}.`));
 }
 function openRecord(r) {
   openDrawer({
     title: learnerName(r.learner), sub: `${groupsText(r.groups)} · ${lineText(r.line)}`,
     body: () => [
-      h("div", { class: "tools-row" }, ...chips(r)),
+      h("div", { class: "tools-row" }, ...chips(r), h("span", { class: "chip" }, h("code", { text: r.id }))),
       para(pick(LEARNER[r.learner].say)),
       r.blocked.length ? para(blockedText(r.blocked)) : null,
-      head3(L("Trafność", "Accuracy")),
-      table([L("Miara", "Measure"), L("Testy wyboru", "Tests of the choice"), L("Późniejsze testy", "Later tests"), L("Trening", "Training")], [
-        [L("R² roku produktu", "R² of the product-year"), F.pct(r.accuracy.year.choice.chosen), F.pct(r.accuracy.year.choice.confirmed), F.pct(r.accuracy.year.train_r2)],
-        [L("R² tygodni sklepu", "R² of the store's weeks"), F.pct(r.accuracy.week.choice.chosen), F.pct(r.accuracy.week.choice.confirmed), F.pct(r.accuracy.week.train_r2)],
+      head3(L("Dokładność", "Accuracy")),
+      table([L("Miara", "Measure"), upper(M.valid()), upper(M.hold()), M.InSample()], [
+        [M.year(), F.pct(r.accuracy.year.choice.chosen), F.pct(r.accuracy.year.choice.confirmed), F.pct(r.accuracy.year.train_r2)],
+        [M.week(), F.pct(r.accuracy.week.choice.chosen), F.pct(r.accuracy.week.choice.confirmed), F.pct(r.accuracy.week.train_r2)],
       ]),
-      para(L(`Na wszystkich testach razem (${r.tests.folds.length}): R² roku produktu ${F.pct(r.accuracy.year.test_r2)} (zamawianie jak rok wcześniej: ${F.pct(r.accuracy.year.last_year_r2)}), R² miesiąca produktu ${F.pct(r.accuracy.month.test_r2)} (trening ${F.pct(r.accuracy.month.train_r2)}), typowa pomyłka tygodnia sklepu ${F.pct(r.accuracy.week.test_mape)}, pomyłka rocznej sumy sklepu ${F.pct(r.accuracy.week.test_year_error)} (trening ${F.pct(r.accuracy.week.train_year_error)}). R² tygodni liczy się w obrębie roku, więc pomyłka rocznego poziomu obniża je od razu.`,
-        `On all tests together (${r.tests.folds.length}): R² of the product-year ${F.pct(r.accuracy.year.test_r2)} (ordering as a year earlier: ${F.pct(r.accuracy.year.last_year_r2)}), R² of the product-month ${F.pct(r.accuracy.month.test_r2)} (training ${F.pct(r.accuracy.month.train_r2)}), typical error of a store week ${F.pct(r.accuracy.week.test_mape)}, error of the store's yearly total ${F.pct(r.accuracy.week.test_year_error)} (training ${F.pct(r.accuracy.week.train_year_error)}). The R² of the weeks is taken within a year, so an error of the yearly level lowers it at once.`)),
-      head3(L("Test po teście", "Test by test")),
+      accuracySummary(r),
+      head3(L("Foldy", "Folds")),
       ...testsTable(r, NOW),
-      head3(L("Ustawienia", "Settings")),
+      head3(L("Specyfikacja", "Specification")),
       specRows(r),
-      head3(L("Grupy zmiennych", "Groups of variables")),
-      groupsTable(r), importanceNote(),
-      head3(L("Kontrola", "Check")),
+      head3(L("Grupy predyktorów", "Predictor groups")),
+      groupsTable(r), importanceNote(r),
+      r.model.macro ? [head3(L("Predyktory makroekonomiczne", "Macro-economic predictors")), ...macroTable(r)] : null,
+      head3(L("Weryfikacja", "Verification")),
       para(checksText(r)),
-      para(L(`Plan z tej kalibracji: ${F.int(r.plan.units)} szt. na rok od ${dNum(iso(r.data.plan_start))}. Przeliczono ${dNum(iso(r.generated))}, Magazyn ${r.version}.`,
-        `The plan of this calibration: ${F.int(r.plan.units)} units for the year from ${dNum(iso(r.data.plan_start))}. Computed on ${dNum(iso(r.generated))}, Magazyn ${r.version}.`)),
+      para(L(`Plan: ${F.int(r.plan.units)} szt. na ${nWeeks(r.data.horizon)} od ${dNum(iso(r.data.plan_start))}. Obliczono ${dNum(iso(r.generated))}, Magazyn ${r.version}.`,
+        `Plan: ${F.int(r.plan.units)} units over ${nWeeks(r.data.horizon)} from ${dNum(iso(r.data.plan_start))}. Computed on ${dNum(iso(r.generated))}, Magazyn ${r.version}.`)),
       codeBox("recordCode", r.code),
-      h("div", { class: "tools-row" }, h("button", { class: "btn primary", id: "useRecord", onclick: () => { usePick(r); closeDrawer(); go("new"); } }, L("Użyj tych ustawień w nowym przeliczeniu", "Use these settings in a new run"))),
+      h("div", { class: "tools-row" },
+        h("button", { class: "btn primary", id: "useRecord", onclick: () => { usePick(r); closeDrawer(); go("new"); } }, L("Wczytaj konfigurację do nowej kalibracji", "Load the configuration into a new calibration")),
+        h("button", { class: "btn", id: "recordJson", onclick: () => download(`${r.id}.json`, JSON.stringify(r, null, 1) + "\n", "application/json") }, icon("save"), h("span", { text: L("Zapis kalibracji (JSON)", "Calibration record (JSON)") }))),
       ...refs(...LEARNER[r.learner].refs),
     ],
   });
 }
 function usePick(r) { state.pick = { learner: r.learner, groups: [...r.groups], line: [...r.line], publish: false }; }
 
-/* ================================================================ view: selected now */
+/* ================================================================ view: production */
 function tile(name, value, what, more) {
   return h("div", { class: "kpi" }, h("div", { class: "top" }, h("div", { class: "name" }, h("i", { class: "dot-plan" }), name)),
     h("div", { class: "val num", text: value }), h("div", { class: "what", text: what }), h("div", { class: "more", html: more }));
 }
+const foldsText = r => L(
+  `Ocena krocząca (rolling origin): ${nFolds(r.tests.folds.length)}${FOLD_STEP ? ` co ${nWeeks(FOLD_STEP)}` : ""}, horyzont ${nWeeks(r.data.horizon)}. Osobny model na fold, uczony wyłącznie na danych sprzed originu.`,
+  `Rolling-origin evaluation: ${nFolds(r.tests.folds.length)}${FOLD_STEP ? `, ${nWeeks(FOLD_STEP)} apart` : ""}, horizon ${nWeeks(r.data.horizon)}. One model per fold, trained on nothing but the data before the origin.`);
+function provenance(r) {
+  return [
+    para(checksText(r)),
+    para(L(`Dane: sprzedaż sklepu Walmart ${r.data.store} (${stateName()}), zbiór M5, tygodnie ${span(r.data.first_week, r.data.last_week_end)}. SHA-256: ${r.data.files.map(f => `${f.name} ${f.sha256.slice(0, 12)}…`).join(", ")}.`,
+      `Data: sales of Walmart store ${r.data.store} (${stateName()}), the M5 dataset, weeks ${span(r.data.first_week, r.data.last_week_end)}. SHA-256: ${r.data.files.map(f => `${f.name} ${f.sha256.slice(0, 12)}…`).join(", ")}.`)),
+    r.model.macro && para(L(`Dane zewnętrzne: ${r.model.macro.database}, stan bazy z ${dNum(iso(r.model.macro.retrieved))}. SHA-256: ${r.model.macro.series.map(s => `${s.id} ${s.sha256.slice(0, 12)}…`).join(", ")}.`,
+      `External data: ${r.model.macro.database}, vintage of ${dNum(iso(r.model.macro.retrieved))}. SHA-256: ${r.model.macro.series.map(s => `${s.id} ${s.sha256.slice(0, 12)}…`).join(", ")}.`)),
+    para(L(`Środowisko: Magazyn ${r.version}, Python ${r.software.python}, scikit-learn ${r.software.scikit_learn}, numpy ${r.software.numpy}, pandas ${r.software.pandas}.`,
+      `Environment: Magazyn ${r.version}, Python ${r.software.python}, scikit-learn ${r.software.scikit_learn}, numpy ${r.software.numpy}, pandas ${r.software.pandas}.`)),
+  ];
+}
 function viewNow() {
-  const r = NOW, a = r.accuracy;
+  const r = NOW, a = r.accuracy, n = r.tests.folds.length;
   return [
     h("div", {},
-      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${r.data.store}`, `The workbench of the model · Walmart store ${r.data.store}`) }),
-      h("h1", { id: "headline", text: L("Ten model zasila teraz aplikację klienta", "This model feeds the client app now") }),
+      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${r.data.store}`, `Model workbench · Walmart store ${r.data.store}`) }),
+      h("h1", { id: "headline", text: L("Model produkcyjny", "Production model") }),
       h("p", { class: "lead", id: "lead", html: L(
-        `<b>${learnerName(r.learner)}</b>, ${nVariables(r.model.features)} ${inGroups(Object.keys(r.model.feature_groups).length)}, linia tygodni z${NB}${r.line.length}${NB}${r.line.length === 1 ? "prognozy" : "prognoz"}. Przeliczony ${dLong(iso(r.generated))} na ${F.int(r.data.weeks)} tygodniach sprzedaży ${F.int(r.data.products)} produktów.`,
-        `<b>${learnerName(r.learner)}</b>, ${nVariables(r.model.features)} ${inGroups(Object.keys(r.model.feature_groups).length)}, a weekly line made of ${r.line.length}${NB}${r.line.length === 1 ? "forecast" : "forecasts"}. Computed on ${dLong(iso(r.generated))} from ${F.int(r.data.weeks)} weeks of sales of ${F.int(r.data.products)} products.`) })),
+        `Kalibracja <b>${r.id}</b> zasila aplikację klienta: ${learnerName(r.learner)}, ${nPredictors(r.model.features)} ${inGroups(Object.keys(r.model.feature_groups).length)}, ${lineText(r.line)}. Obliczona ${dLong(iso(r.generated))}; dane: ${nWeeks(r.data.weeks)} × ${nProducts(r.data.products)}.`,
+        `Calibration <b>${r.id}</b> feeds the client app: ${learnerName(r.learner)}, ${nPredictors(r.model.features)} ${inGroups(Object.keys(r.model.feature_groups).length)}, ${lineText(r.line)}. Computed on ${dLong(iso(r.generated))}; data: ${nWeeks(r.data.weeks)} × ${nProducts(r.data.products)}.`) })),
     h("section", { class: "card" }, h("div", { class: "kpis", id: "tiles" },
-      tile(L("R² roku produktu", "R² of the product-year"), F.pct(a.year.test_r2), L(`test: plany na rok naprzód (${r.tests.folds.length})`, `test: plans of a year ahead (${r.tests.folds.length})`),
-        L(`Trening <b>${F.pct(a.year.train_r2)}</b>. Zamawianie jak rok wcześniej: ${F.pct(a.year.last_year_r2)}.`, `Training <b>${F.pct(a.year.train_r2)}</b>. Ordering as a year earlier: ${F.pct(a.year.last_year_r2)}.`)),
-      tile(L("R² miesiąca produktu", "R² of the product-month"), F.pct(a.month.test_r2), L("test: lista zakupów na miesiąc", "test: the purchase list of a month"),
-        L(`Trening <b>${F.pct(a.month.train_r2)}</b>. Te same miesiące rok wcześniej: ${F.pct(a.month.last_year_r2)}.`, `Training <b>${F.pct(a.month.train_r2)}</b>. The same months a year earlier: ${F.pct(a.month.last_year_r2)}.`)),
-      tile(L("R² tygodni sklepu", "R² of the store's weeks"), F.pct(a.week.test_r2), L("test: tygodnie w obrębie roku", "test: the weeks within a year"),
-        L(`Trening <b>${F.pct(a.week.train_r2)}</b>. Granica wiedzy po fakcie: ${F.pct(a.week.hindsight_r2)}.`, `Training <b>${F.pct(a.week.train_r2)}</b>. The limit of hindsight: ${F.pct(a.week.hindsight_r2)}.`)),
-      tile(L("Plan", "The plan"), F.int(r.plan.units), L(`sztuk na rok od ${dNum(iso(r.data.plan_start))} (${nWeeks(r.data.horizon)})`, `units for the year from ${dNum(iso(r.data.plan_start))} (${nWeeks(r.data.horizon)})`),
-        L(`Mniej niż rok wcześniej: <b>${nProducts(r.plan.less)}</b>, więcej: <b>${nProducts(r.plan.more)}</b>.`, `Less than a year earlier: <b>${nProducts(r.plan.less)}</b>, more: <b>${nProducts(r.plan.more)}</b>.`))),
+      tile(M.year(), F.pct(a.year.test_r2), L(`out-of-sample, ${nFolds(n)}, wartość łączna`, `out-of-sample, ${nFolds(n)}, pooled`),
+        L(`${M.InSample()} <b>${F.pct(a.year.train_r2)}</b>. Benchmark naiwny (ilość z poprzednich 52 tyg.): ${F.pct(a.year.last_year_r2)}.`, `${M.InSample()} <b>${F.pct(a.year.train_r2)}</b>. Naive benchmark (the quantity of the previous 52 weeks): ${F.pct(a.year.last_year_r2)}.`)),
+      tile(M.month(), F.pct(a.month.test_r2), L("out-of-sample, miesiące kalendarzowe, wartość łączna", "out-of-sample, calendar months, pooled"),
+        L(`${M.InSample()} <b>${F.pct(a.month.train_r2)}</b>. Benchmark naiwny (te same miesiące rok wcześniej): ${F.pct(a.month.last_year_r2)}.`, `${M.InSample()} <b>${F.pct(a.month.train_r2)}</b>. Naive benchmark (the same months a year earlier): ${F.pct(a.month.last_year_r2)}.`)),
+      tile(M.week(), F.pct(a.week.test_r2), L("out-of-sample, w obrębie roku, średnia foldów", "out-of-sample, within the year, mean of the folds"),
+        L(`${M.InSample()} <b>${F.pct(a.week.train_r2)}</b>. Pułap ex post (linia sezonu dopasowana do roku testowego): ${F.pct(a.week.hindsight_r2)}.`, `${M.InSample()} <b>${F.pct(a.week.train_r2)}</b>. Ex-post ceiling (the season line fitted to the tested year): ${F.pct(a.week.hindsight_r2)}.`)),
+      tile(L("Plan", "Plan"), F.int(r.plan.units), L(`szt., ${nWeeks(r.data.horizon)} od ${dNum(iso(r.data.plan_start))}`, `units, ${nWeeks(r.data.horizon)} from ${dNum(iso(r.data.plan_start))}`),
+        L(`Poniżej poprzednich 52 tyg.: <b>${nProducts(r.plan.less)}</b>; powyżej: <b>${nProducts(r.plan.more)}</b>.`, `Below the previous 52 weeks: <b>${nProducts(r.plan.less)}</b>; above: <b>${nProducts(r.plan.more)}</b>.`))),
       h("div", { class: "cta" },
-        h("a", { class: "btn primary", id: "openClient", href: "index.html" }, icon("client"), L("Otwórz aplikację klienta", "Open the client app")),
-        h("a", { class: "btn", href: "#/approaches" }, L(`Porównaj z innymi (${nApproaches(RECORDS.length)})`, `Compare with the others (${nApproaches(RECORDS.length)})`)),
-        h("a", { class: "btn", href: "#/new" }, L("Nowe przeliczenie", "New run")))),
-    card(L("Ustawienia modelu", "Settings of the model"), pick(LEARNER[r.learner].say), h("div", { class: "body", id: "spec" }, specRows(r))),
+        h("a", { class: "btn primary", id: "openClient", href: "index.html" }, icon("client"), L("Aplikacja klienta", "Client app")),
+        h("a", { class: "btn", href: "#/approaches" }, L(`Eksperymenty (${F.int(RECORDS.length)})`, `Experiments (${F.int(RECORDS.length)})`)),
+        h("a", { class: "btn", href: "#/new" }, L("Nowa kalibracja", "New calibration")))),
+    card(L("Specyfikacja modelu", "Model specification"), pick(LEARNER[r.learner].say), h("div", { class: "body", id: "spec" }, specRows(r))),
     h("div", { class: "grid-2" },
-      card(L("Grupy zmiennych", "Groups of variables"), L("Co model wie o produkcie i o tygodniu, którego dotyczy prognoza.", "What the model knows about the product and about the week being forecast."),
-        h("div", { class: "body", id: "groups" }, groupsTable(r), h("div", { class: "prose", style: "margin-top:12px" }, importanceNote()))),
-      card(L("Test po teście", "Test by test"), L(`Każdy test to plan na rok, którego model nie widział. Wybór podejścia opiera się na najstarszych testach (${r.tests.choice_folds}).`, `Every test is the plan of a year the model has not seen. The choice between approaches rests on the oldest tests (${r.tests.choice_folds}).`),
-        h("div", { class: "body", id: "tests" }, ...testsTable(r)))),
-    card(L("Kontrola i pochodzenie", "Check and provenance"), null, h("div", { class: "body prose", id: "provenance" },
-      para(checksText(r)),
-      para(L(`Dane: prawdziwa sprzedaż sklepu Walmart ${r.data.store} (${stateName()}) z konkursu M5, ${span(r.data.first_week, r.data.last_week_end)}. Odciski plików (SHA-256): ${r.data.files.map(f => `${f.name} ${f.sha256.slice(0, 12)}…`).join(", ")}.`,
-        `Data: real sales of Walmart store ${r.data.store} (${stateName()}) from the M5 competition, ${span(r.data.first_week, r.data.last_week_end)}. File fingerprints (SHA-256): ${r.data.files.map(f => `${f.name} ${f.sha256.slice(0, 12)}…`).join(", ")}.`)),
-      para(L(`Oprogramowanie: Magazyn ${r.version}, Python ${r.software.python}, scikit-learn ${r.software.scikit_learn}, numpy ${r.software.numpy}, pandas ${r.software.pandas}.`,
-        `Software: Magazyn ${r.version}, Python ${r.software.python}, scikit-learn ${r.software.scikit_learn}, numpy ${r.software.numpy}, pandas ${r.software.pandas}.`)),
-      codeBox("nowCode", r.code))),
+      card(L("Grupy predyktorów", "Predictor groups"), L("Liczba predyktorów i ważność permutacyjna każdej grupy.", "The number of predictors and the permutation importance of every group."),
+        h("div", { class: "body", id: "groups" }, groupsTable(r), h("div", { class: "prose", style: "margin-top:12px" }, importanceNote(r)))),
+      card(L("Foldy", "Folds"), foldsText(r), h("div", { class: "body", id: "tests" }, ...testsTable(r)))),
+    r.model.macro ? card(L("Predyktory makroekonomiczne", "Macro-economic predictors"), null, h("div", { class: "body prose", id: "macroNow" }, ...macroTable(r))) : null,
+    card(L("Weryfikacja i pochodzenie", "Verification and provenance"), null, h("div", { class: "body prose", id: "provenance" }, ...provenance(r), codeBox("nowCode", r.code))),
   ];
 }
 
-/* ================================================================ view: approaches */
+/* ================================================================ view: experiments */
 function leaderText() {
   const best = bestOf("year_chosen"), value = F.pct(best.accuracy.year.choice.chosen);
-  if (RECORDS.length === 1) return L("Zmierzono na razie jedno podejście: to, które zasila aplikację klienta. Każde nowe przeliczenie dopisuje tu wiersz.", "One approach has been measured so far: the one that feeds the client app. Every new run adds a row here.");
-  if (isNow(best)) return L(`Na testach wyboru najwyższe R² roku produktu ma podejście wybrane teraz: ${value}.`, `On the tests of the choice the approach selected now has the highest R² of the product-year: ${value}.`);
-  // is the lead larger than the spread of the selected approach between its own tests? The words follow the numbers.
+  if (RECORDS.length === 1) return L("Rejestr zawiera jedną kalibrację: produkcyjną. Każde uruchomienie dodaje kolejną.", "The registry holds one calibration: the production one. Every run adds another.");
+  if (isNow(best)) return L(`Najwyższe ${M.year()} na foldach walidacyjnych ma kalibracja produkcyjna: ${value}.`, `The production calibration has the highest ${M.year()} on the validation folds: ${value}.`);
+  // is the lead larger than the spread of the production calibration between its own folds? The words follow the numbers.
   // both from the values as they are shown (a tenth of a percentage point), so the sentence agrees with the table
   const shown = v => Math.round(v * 1000) / 1000, range = NOW.accuracy.year.test_r2_range;
   const lead = shown(best.accuracy.year.choice.chosen) - shown(NOW.accuracy.year.choice.chosen), spread = shown(range[1]) - shown(range[0]);
-  if (lead < 0.0005) return L(`Na testach wyboru R² roku produktu podejścia wybranego teraz (${F.pct(NOW.accuracy.year.choice.chosen)}) jest równe najwyższemu zmierzonemu, z dokładnością do 0,1 pkt proc.`,
-    `On the tests of the choice the R² of the product-year of the approach selected now (${F.pct(NOW.accuracy.year.choice.chosen)}) equals the highest one measured, to the tenth of a percentage point.`);
+  if (lead < 0.0005) return L(`${M.year()} kalibracji produkcyjnej na foldach walidacyjnych (${F.pct(NOW.accuracy.year.choice.chosen)}) jest równe najwyższemu w rejestrze z dokładnością do 0,1 pkt proc.`,
+    `The ${M.year()} of the production calibration on the validation folds (${F.pct(NOW.accuracy.year.choice.chosen)}) equals the highest in the registry to 0.1 pp.`);
   const verdict = lead < spread
-    ? L(`Przewaga ${F.points(lead).replace("+", "")} jest mniejsza niż rozrzut wybranego podejścia między jego testami (${F.points(spread).replace("+", "")}).`, `The lead of ${F.points(lead).replace("+", "")} is smaller than the spread of the selected approach between its own tests (${F.points(spread).replace("+", "")}).`)
-    : L(`Przewaga ${F.points(lead).replace("+", "")} jest większa niż rozrzut wybranego podejścia między jego testami (${F.points(spread).replace("+", "")}).`, `The lead of ${F.points(lead).replace("+", "")} is larger than the spread of the selected approach between its own tests (${F.points(spread).replace("+", "")}).`);
-  return L(`Na testach wyboru najwyższe R² roku produktu ma: ${approach(best)} (${value}); wybrane teraz: ${F.pct(NOW.accuracy.year.choice.chosen)}. ${verdict}`,
-    `On the tests of the choice the highest R² of the product-year belongs to: ${approach(best)} (${value}); selected now: ${F.pct(NOW.accuracy.year.choice.chosen)}. ${verdict}`);
+    ? L(`Przewaga ${F.points(lead).replace("+", "")} jest mniejsza niż rozrzut R² kalibracji produkcyjnej między foldami (${F.points(spread).replace("+", "")}).`, `The lead of ${F.points(lead).replace("+", "")} is smaller than the spread of the production calibration's R² across folds (${F.points(spread).replace("+", "")}).`)
+    : L(`Przewaga ${F.points(lead).replace("+", "")} jest większa niż rozrzut R² kalibracji produkcyjnej między foldami (${F.points(spread).replace("+", "")}).`, `The lead of ${F.points(lead).replace("+", "")} is larger than the spread of the production calibration's R² across folds (${F.points(spread).replace("+", "")}).`);
+  return L(`Najwyższe ${M.year()} na foldach walidacyjnych: ${approach(best)} (${value}); produkcja: ${F.pct(NOW.accuracy.year.choice.chosen)}. ${verdict}`,
+    `Highest ${M.year()} on the validation folds: ${approach(best)} (${value}); production: ${F.pct(NOW.accuracy.year.choice.chosen)}. ${verdict}`);
 }
 function sortHead(key, label, extra = "") {
   const on = state.sort === key;
@@ -375,50 +486,52 @@ function viewApproaches() {
   const tops = Object.fromEntries(["year_chosen", "week_chosen"].map(key => [key, bestOf(key, shown).id]));
   const cell = (r, key, extra = "") => h("td", { class: `${extra} ${tops[key] === r.id && shown.length > 1 ? "top" : ""}`.trim(), text: key === "plan" ? F.int(column(key).get(r)) : F.pct(column(key).get(r)) });
   const questionText = {
-    all: L("Wszystkie zmierzone podejścia.", "Every approach measured."),
-    learner: L("Te same zmienne i ta sama linia tygodni co teraz; różni się tylko algorytm.", "The same variables and the same weekly line as now; only the algorithm differs."),
-    groups: L("Ten sam algorytm i ta sama linia tygodni co teraz; różnią się tylko grupy zmiennych.", "The same algorithm and the same weekly line as now; only the groups of variables differ."),
-    line: L("Ten sam model co teraz; różni się tylko skład linii tygodni.", "The same model as now; only the make-up of the weekly line differs."),
+    all: L("Pełny rejestr.", "The full registry."),
+    learner: L("Ablacja algorytmu: predyktory i profil tygodniowy jak w produkcji.", "Ablation of the algorithm: predictors and weekly profile as in production."),
+    groups: L("Ablacja predyktorów: algorytm i profil tygodniowy jak w produkcji.", "Ablation of the predictors: algorithm and weekly profile as in production."),
+    line: L("Ablacja profilu tygodniowego: model jak w produkcji.", "Ablation of the weekly profile: the model as in production."),
   }[state.question];
   return [
     h("div", {},
-      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${NOW.data.store}`, `The workbench of the model · Walmart store ${NOW.data.store}`) }),
-      h("h1", { text: L("Zmierzone podejścia", "The approaches measured") }),
+      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${NOW.data.store}`, `Model workbench · Walmart store ${NOW.data.store}`) }),
+      h("h1", { text: L("Eksperymenty", "Experiments") }),
       h("p", { class: "lead", id: "leader", text: leaderText() })),
     h("div", { class: "advice", id: "rule", html: L(
-      `<b>Jak wybierać.</b> O wyborze podejścia decydują <b>testy wyboru</b>, czyli najstarsze (${CHOICE}): plany od ${choiceSpan()}. <b>Późniejsze testy</b> (plany od ${laterSpan()}) nie biorą udziału w wyborze; mówią, ile wybór jest wart na latach, których nie użyto do decyzji. Wybieranie po późniejszych testach byłoby dopasowaniem do testu.`,
-      `<b>How to choose.</b> The <b>tests of the choice</b> decide between approaches: the oldest ones (${CHOICE}), plans from ${choiceSpan()}. The <b>later tests</b> (plans from ${laterSpan()}) take no part in the choice; they say what the choice is worth on years that were not used for the decision. Choosing by the later tests would be fitting to the test.`) }),
+      `<b>Protokół selekcji.</b> Kryterium: średnie R² <b>foldów walidacyjnych</b> (${CHOICE} najstarsze originy, start planu ${choiceSpan()}). <b>Foldy hold-out</b> (start planu ${laterSpan()}) nie uczestniczą w selekcji; raportują błąd generalizacji wybranej konfiguracji. Selekcja po foldach hold-out jest przeuczeniem do zbioru testowego.`,
+      `<b>Selection protocol.</b> Criterion: the mean R² of the <b>validation folds</b> (the ${CHOICE} oldest origins, plan start ${choiceSpan()}). The <b>hold-out folds</b> (plan start ${laterSpan()}) take no part in selection; they report the generalisation error of the selected configuration. Selecting on the hold-out folds is overfitting to the test set.`) }),
     h("section", { class: "card" },
-      h("header", {}, h("div", { class: "t" }, h("h2", { id: "shownCount", text: nApproaches(shown.length) }),
-        h("p", { class: "sub", id: "questionText", text: `${questionText} ${L("R² na testach: plan na rok naprzód, którego model nie widział. Kliknij wiersz, żeby zobaczyć ustawienia i każdy test osobno; kliknij nagłówek, żeby posortować.", "R² on the tests: the plan of a year ahead that the model has not seen. Click a row for the settings and every test on its own; click a header to sort.")}` })),
-        h("div", { class: "seg", id: "questions", role: "group", "aria-label": L("Co porównać", "What to compare") },
-          ...Object.entries(QUESTIONS).map(([key, q]) => h("button", { "data-question": key, "aria-pressed": String(state.question === key), onclick: () => { state.question = key; state.sort = key === "line" ? "week_chosen" : "year_chosen"; state.desc = true; render(); },
-            text: `${q.name()} ${RECORDS.filter(q.keep).length}` })))),
+      h("header", {}, h("div", { class: "t" }, h("h2", { id: "shownCount", text: nCalibrations(shown.length) }),
+        h("p", { class: "sub", id: "questionText", text: `${questionText} ${L(`R²: out-of-sample, horyzont ${nWeeks(NOW.data.horizon)}. Wiersz otwiera kartę kalibracji, nagłówek kolumny sortuje.`, `R²: out-of-sample, horizon ${nWeeks(NOW.data.horizon)}. A row opens the calibration card, a column header sorts.`)}` })),
+        h("div", { class: "board-tools" },
+          h("div", { class: "seg", id: "questions", role: "group", "aria-label": L("Zakres porównania", "Scope of the comparison") },
+            ...Object.entries(QUESTIONS).map(([key, q]) => h("button", { "data-question": key, "aria-pressed": String(state.question === key), onclick: () => { state.question = key; state.sort = key === "line" ? "week_chosen" : "year_chosen"; state.desc = true; render(); },
+              text: `${q.name()} ${RECORDS.filter(q.keep).length}` }))),
+          h("button", { class: "btn", id: "exportCsv", onclick: () => download(`magazyn-${NOW.data.store}-calibrations.csv`, registryCsv(sortedRecords()), "text/csv;charset=utf-8") }, icon("save"), h("span", { text: "CSV" })))),
       h("div", { class: "body flush" }, h("div", { class: "scroll-x" }, h("table", { id: "board" },
         h("thead", {},
-          h("tr", {}, h("th", { class: "l", rowspan: "2", text: L("Podejście", "Approach") }),
-            h("th", { class: "group sep", colspan: "2", text: L("R² roku produktu", "R² of the product-year") }),
-            h("th", { class: "group sep", colspan: "2", text: L("R² tygodni sklepu", "R² of the store's weeks") }),
-            h("th", { class: "group sep", text: L("R² miesiąca", "R² of the month") }),
-            h("th", { class: "group sep", text: L("Trening", "Training") }),
+          h("tr", {}, h("th", { class: "l", rowspan: "2", text: L("Kalibracja", "Calibration") }),
+            h("th", { class: "group sep", colspan: "2", text: M.year() }),
+            h("th", { class: "group sep", colspan: "2", text: M.week() }),
+            h("th", { class: "group sep", text: M.month() }),
+            h("th", { class: "group sep", text: M.InSample() }),
             h("th", { class: "group sep", text: L("Plan", "Plan") })),
-          h("tr", {}, sortHead("year_chosen", L("testy wyboru", "tests of the choice"), "sep"), sortHead("year_later", L("późniejsze testy", "later tests")),
-            sortHead("week_chosen", L("testy wyboru", "tests of the choice"), "sep"), sortHead("week_later", L("późniejsze testy", "later tests")),
-            sortHead("month_test", L("wszystkie testy", "all tests"), "sep"), sortHead("year_train", L("R² roku produktu", "R² of the product-year"), "sep"),
-            sortHead("plan", L("sztuk", "units"), "sep"))),
+          h("tr", {}, sortHead("year_chosen", M.valid(), "sep"), sortHead("year_later", M.hold()),
+            sortHead("week_chosen", M.valid(), "sep"), sortHead("week_later", M.hold()),
+            sortHead("month_test", L("wszystkie foldy", "all folds"), "sep"), sortHead("year_train", M.year(), "sep"),
+            sortHead("plan", L("szt.", "units"), "sep"))),
         h("tbody", {}, ...shown.map(r => h("tr", { class: "click" + (isNow(r) ? " now" : ""), "data-id": r.id, tabindex: "0", onclick: () => openRecord(r), onkeydown: e => { if (e.key === "Enter") openRecord(r); } },
-          h("td", { class: "name" }, h("b", { text: learnerName(r.learner) }), h("span", { text: groupsText(r.groups) }), h("span", { text: lineText(r.line) }), ...chips(r)),
+          h("td", { class: "name" }, h("b", { text: learnerName(r.learner) }), h("span", { text: groupsText(r.groups) }), h("span", { text: lineText(r.line) }), ...chips(r), h("span", { class: "chip id" }, h("code", { text: r.id }))),
           cell(r, "year_chosen", "sep"), cell(r, "year_later"), cell(r, "week_chosen", "sep"), cell(r, "week_later"), cell(r, "month_test", "sep"), cell(r, "year_train", "sep"), cell(r, "plan", "sep")))))))),
     h("div", { class: "prose" }, para(L(
-      "Pogrubienie: najwyższa wartość na testach wyboru wśród pokazanych podejść. R² tygodni sklepu mówi, jak dobrze linia odtwarza wahania w obrębie roku; wartość ujemna znaczy, że stała średnia roku trafiałaby lepiej. Trening to model końcowy na latach, które widział; nigdy nie jest miarą jakości planu.",
-      "Bold: the highest value on the tests of the choice among the approaches shown. The R² of the store's weeks says how well the line follows the swings within a year; a negative value means the flat yearly mean would do better. Training is the final model on years it has seen; it is never a measure of the plan's quality."))),
+      `Pogrubienie: maksimum na foldach walidacyjnych wśród pokazanych kalibracji. ${M.week()} jest liczone w obrębie roku testowego (52 obserwacje na fold, średnia foldów); wartość ujemna oznacza wynik gorszy od stałej równej średniej roku. In-sample: model końcowy na originach, które widział; nie jest miarą jakości planu.`,
+      `Bold: the maximum on the validation folds among the calibrations shown. ${M.week()} is computed within the tested year (52 observations per fold, mean of the folds); a negative value is worse than a constant equal to the yearly mean. In-sample: the final model on origins it has seen; not a measure of the plan's quality.`))),
   ];
 }
 
-/* ================================================================ view: new run */
+/* ================================================================ view: new calibration */
 function toggle(list, key, all) {
   const next = list.includes(key) ? list.filter(k => k !== key) : all.filter(k => k === key || list.includes(k));
-  return next.length ? next : list;  // the last one stays: a model needs a variable, a line needs a forecast
+  return next.length ? next : list;  // the last one stays: a model needs a predictor, a profile needs a forecast
 }
 function copyText(text, button, label) {
   const done = () => { button.lastChild.textContent = L("Skopiowano", "Copied"); setTimeout(() => { if (document.contains(button)) button.lastChild.textContent = label; }, 1800); };
@@ -433,131 +546,160 @@ function viewNew() {
   const p = state.pick, code = codeOf(p), blocked = blockedOf(p), known = recordOf(code);
   if (blocked.length) p.publish = false;
   const set = change => { Object.assign(p, change); render(); };
-  const importance = g => (NOW.model.importance[g] && !missing(NOW.model.importance[g].product_week) ? NOW.model.importance[g].product_week : null);
-  const copyLabel = L("Kopiuj ustawienia", "Copy the settings");
+  const copyLabel = L("Kopiuj konfigurację", "Copy the configuration");
   const command = `gh workflow run ${W.workflow} -R ${W.repository} -f settings="${code}" -f publish=${p.publish}`;
   const verdict = known
-    ? h("div", { class: "verdict", id: "known" }, h("b", { text: isNow(known) ? L("To ustawienia, które teraz zasilają aplikację klienta.", "These are the settings that feed the client app now.") : L("To podejście jest już zmierzone.", "This approach has already been measured.") }), " ",
-      L(`R² roku produktu na testach wyboru ${F.pct(known.accuracy.year.choice.chosen)}, na późniejszych ${F.pct(known.accuracy.year.choice.confirmed)}. Nowe przeliczenie na tych samych danych odtworzy te liczby; na nowych danych da nową kalibrację.`,
-        `R² of the product-year on the tests of the choice ${F.pct(known.accuracy.year.choice.chosen)}, on the later ones ${F.pct(known.accuracy.year.choice.confirmed)}. A new run on the same data reproduces these numbers; on new data it gives a new calibration.`), " ",
-      h("button", { class: "btn quiet", id: "seeKnown", onclick: () => openRecord(known) }, L("Zobacz wynik", "See the result")))
-    : h("div", { class: "verdict", id: "unknown" }, h("b", { text: L("Tego podejścia jeszcze nie zmierzono.", "This approach has not been measured yet.") }), " ",
-      L("Przeliczenie policzy je na tych samych testach co pozostałe i dopisze wiersz do tabeli podejść.", "A run computes it on the same tests as the others and adds a row to the table of approaches."));
+    ? h("div", { class: "verdict", id: "known" }, h("b", { text: isNow(known) ? L(`Konfiguracja produkcyjna (kalibracja ${known.id}).`, `The production configuration (calibration ${known.id}).`) : L(`Konfiguracja zmierzona (kalibracja ${known.id}).`, `Configuration already measured (calibration ${known.id}).`) }), " ",
+      L(`${M.year()}: ${M.valid()} ${F.pct(known.accuracy.year.choice.chosen)}, ${M.hold()} ${F.pct(known.accuracy.year.choice.confirmed)}. Uruchomienie na tych samych danych odtwarza te wartości; na nowych danych tworzy nową kalibrację.`,
+        `${M.year()}: ${M.valid()} ${F.pct(known.accuracy.year.choice.chosen)}, ${M.hold()} ${F.pct(known.accuracy.year.choice.confirmed)}. A run on the same data reproduces these values; on new data it creates a new calibration.`), " ",
+      h("button", { class: "btn quiet", id: "seeKnown", onclick: () => openRecord(known) }, L("Karta kalibracji", "Calibration card")))
+    : h("div", { class: "verdict", id: "unknown" }, h("b", { text: L("Konfiguracja niezmierzona.", "Configuration not measured yet.") }), " ",
+      L("Uruchomienie oceni ją na tych samych foldach co pozostałe i doda kalibrację do rejestru.", "A run evaluates it on the same folds as the others and adds the calibration to the registry."));
   return [
     h("div", {},
-      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${NOW.data.store}`, `The workbench of the model · Walmart store ${NOW.data.store}`) }),
-      h("h1", { text: L("Nowe przeliczenie", "New run") }),
-      h("p", { class: "lead", text: L("Wybierz algorytm, zmienne i skład linii tygodni. Przeliczenie uruchamiasz jednym kliknięciem na GitHubie; aplikacja klienta dostaje nowy input dopiero po Twoim zatwierdzeniu.",
-        "Choose the algorithm, the variables and the make-up of the weekly line. You start the run with one click on GitHub; the client app gets its new input only after your approval.") })),
+      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${NOW.data.store}`, `Model workbench · Walmart store ${NOW.data.store}`) }),
+      h("h1", { text: L("Nowa kalibracja", "New calibration") }),
+      h("p", { class: "lead", text: L(`Konfiguracja: algorytm, grupy predyktorów, skład profilu tygodniowego. Obliczenia: GitHub Actions, workflow ${W.workflow}. Wdrożenie: scalenie pull requestu.`,
+        `Configuration: algorithm, predictor groups, composition of the weekly profile. Compute: GitHub Actions, workflow ${W.workflow}. Deployment: merging the pull request.`) })),
     h("div", { class: "builder" },
       h("div", { class: "picks" },
-        card(L("Algorytm", "Algorithm"), L("Jak z danych o produkcie i tygodniu powstaje prognoza.", "How a forecast is made from what is known about the product and the week."),
+        card(L("Algorytm", "Algorithm"), L("Estymator i funkcja straty. Zbiór uczący, zmienna celu i foldy są wspólne dla wszystkich algorytmów.", "Estimator and loss. The training set, the target and the folds are shared by all algorithms."),
           h("div", { class: "body" }, h("div", { class: "opts", id: "learners" }, ...OPT.learners.map(key =>
-            option("radio", "learner", p.learner === key, learnerName(key), key === NOW.learner ? L("wybrany teraz", "selected now") : "", pick(LEARNER[key].say), () => set({ learner: key }), "learner-" + key))))),
-        card(L("Zmienne", "Variables"), L(`${nVariables(variablesOf(p.groups))} ${inGroups(p.groups.length)}. Obok: o ile rośnie błąd modelu wybranego teraz, gdy grupę wymieszać.`, `${nVariables(variablesOf(p.groups))} ${inGroups(p.groups.length)}. On the right: how much the error of the model selected now rises when the group is shuffled.`),
+            option("radio", "learner", p.learner === key, learnerName(key), key === NOW.learner ? L("produkcja", "production") : "", pick(LEARNER[key].say), () => set({ learner: key }), "learner-" + key))))),
+        card(L("Predyktory", "Predictors"), L(`${nPredictors(variablesOf(p.groups))} ${inGroups(p.groups.length)}. Wartość przy grupie: ważność permutacyjna w kalibracji produkcyjnej.`, `${nPredictors(variablesOf(p.groups))} ${inGroups(p.groups.length)}. The value beside a group: its permutation importance in the production calibration.`),
           h("div", { class: "body" }, h("div", { class: "opts", id: "groupsPick" }, ...ALL_GROUPS.map(g =>
-            option("checkbox", "group", p.groups.includes(g), groupName(g), importance(g) == null ? "" : (importance(g) > 0 ? "+" : "") + F.pct(importance(g), 1),
-              nVariables(OPT.groups[g]), () => set({ groups: toggle(p.groups, g, ALL_GROUPS) }), "group-" + g))),
-            h("p", { class: "hint", style: "margin-top:10px", text: L("Co najmniej jedna grupa zostaje zaznaczona. Poziom produktu wchodzi do prognozy zawsze: model przewiduje mnożnik tego poziomu.", "At least one group stays selected. The product's level always enters a forecast: the model predicts a multiplier of that level.") }))),
-        card(L("Linia tygodni", "Weekly line"), L("Roczną ilość daje model. Linia rozkłada ją na tygodnie: jest średnią zaznaczonych prognoz, z równymi wagami.", "The model gives the yearly quantity. The line spreads it over the weeks: it is the mean of the selected forecasts, with equal weights."),
+            option("checkbox", "group", p.groups.includes(g), groupName(g), importanceOf(NOW, g) == null ? "" : F.signedPct(importanceOf(NOW, g), 1),
+              `${nPredictors(OPT.groups[g])}: ${pick(GROUP[g].say)}.`, () => set({ groups: toggle(p.groups, g, ALL_GROUPS) }), "group-" + g))),
+            h("p", { class: "hint", style: "margin-top:10px", text: L("Wymagana co najmniej jedna grupa. Poziom produktu skaluje zmienną celu niezależnie od wyboru grup.", "At least one group is required. The product's level scales the target whatever groups are selected.") }))),
+        card(L("Profil tygodniowy", "Weekly profile"), L("Ilość roczną produktu wyznacza model. Profil tygodniowy działu jest średnią arytmetyczną wybranych prognoz; produkty są skalowane do profilu działu.", "The model sets a product's yearly quantity. The weekly profile of a department is the arithmetic mean of the selected forecasts; products are scaled to the department's profile."),
           h("div", { class: "body" }, h("div", { class: "opts", id: "linePick" }, ...OPT.members.map(m =>
-            option("checkbox", "member", p.line.includes(m), pick(MEMBER[m].name).replace(/^./, c => c.toUpperCase()), "", pick(MEMBER[m].say).replace(/^./, c => c.toUpperCase()), () => set({ line: toggle(p.line, m, OPT.members) }), "member-" + m)))))),
+            option("checkbox", "member", p.line.includes(m), upper(pick(MEMBER[m].name)), "", upper(pick(MEMBER[m].say)) + ".", () => set({ line: toggle(p.line, m, OPT.members) }), "member-" + m)))))),
       h("section", { class: "card run", id: "run" },
-        h("header", {}, h("div", { class: "t" }, h("h2", { text: L("Twoje przeliczenie", "Your run") }),
+        h("header", {}, h("div", { class: "t" }, h("h2", { text: L("Uruchomienie", "Run") }),
           h("p", { class: "sub", id: "pickText", text: `${learnerName(p.learner)}; ${groupsText(p.groups)}; ${lineText(p.line)}` }))),
         h("div", { class: "body stack" },
           verdict,
           h("div", { class: "opts", id: "mode" },
-            option("radio", "mode", !p.publish, L("Tylko zmierz", "Measure only"), "", L("Wynik trafia do tabeli podejść. Aplikacja klienta się nie zmienia.", "The result goes to the table of approaches. The client app does not change."), () => set({ publish: false }), "mode-measure"),
+            option("radio", "mode", !p.publish, L("Eksperyment", "Experiment"), "publish=false", L("Kalibracja trafia do rejestru. Produkcja bez zmian.", "The calibration is added to the registry. Production stays as it is."), () => set({ publish: false }), "mode-measure"),
             h("label", { class: "opt" + (p.publish ? " on" : "") + (blocked.length ? " off" : "") },
               h("input", { type: "radio", name: "mode", id: "mode-publish", checked: p.publish, disabled: blocked.length > 0, onchange: () => set({ publish: true }) }),
-              h("b", { text: L("Zaproponuj jako input aplikacji klienta", "Propose as the client app's input") }), h("span", { class: "n" }),
-              h("p", { id: "publishNote", text: blocked.length ? blockedText(blocked) : L("Po przeliczeniu i kontrolach powstaje propozycja zmiany. Aplikacja klienta zmienia się dopiero, gdy ją zatwierdzisz.", "After the run and its checks a proposed change is filed. The client app changes only when you approve it.") }))),
-          h("div", {}, h("div", { class: "hint", style: "margin-bottom:6px", text: L("Ustawienia do wklejenia w pole „settings”", "Settings to paste into the “settings” field") }), codeBox("code", code)),
+              h("b", { text: L("Kandydat na produkcję", "Production candidate") }), h("span", { class: "n", text: "publish=true" }),
+              h("p", { id: "publishNote", text: blocked.length ? blockedText(blocked) : L("Pull request zawiera nowy input aplikacji klienta i porównanie z kalibracją produkcyjną. Wdrożenie następuje po scaleniu.", "The pull request carries the client app's new input and a comparison against the production calibration. Deployment follows the merge.") }))),
+          h("div", {}, h("div", { class: "hint", style: "margin-bottom:6px", text: L("Parametr „settings” workflow", "Workflow input “settings”") }), codeBox("code", code)),
           h("ol", { class: "path", id: "steps" },
-            h("li", {}, h("b", { text: L("Skopiuj ustawienia", "Copy the settings") }),
+            h("li", {}, h("b", { text: L("Konfiguracja", "Configuration") }),
               h("button", { class: "btn", id: "copy", onclick: e => copyText(code, e.currentTarget, copyLabel) }, icon("copy"), h("span", { text: copyLabel }))),
-            h("li", {}, h("b", { text: L("Uruchom na GitHubie", "Start it on GitHub") }),
-              h("p", { html: L(`Przycisk <b>Run workflow</b>: wklej ustawienia w pole „settings”${p.publish ? ", zaznacz „publish”" : ", pole „publish” zostaw puste"} i potwierdź.`, `The <b>Run workflow</b> button: paste the settings into the “settings” field, ${p.publish ? "tick “publish”" : "leave “publish” empty"} and confirm.`) }),
-              h("a", { class: "btn primary", id: "github", href: githubRun(), target: "_blank", rel: "noopener" }, icon("open"), h("span", { text: L("Otwórz przeliczenie na GitHubie", "Open the run on GitHub") }))),
-            h("li", {}, h("b", { text: L("Zatwierdź propozycję", "Approve the proposal") }),
+            h("li", {}, h("b", { text: "GitHub Actions" }),
+              h("p", { html: L(`<b>Run workflow</b>: pole „settings” = konfiguracja, pole „publish” ${p.publish ? "zaznaczone" : "puste"}.`, `<b>Run workflow</b>: field “settings” = the configuration, field “publish” ${p.publish ? "ticked" : "empty"}.`) }),
+              h("a", { class: "btn primary", id: "github", href: githubRun(), target: "_blank", rel: "noopener" }, icon("open"), h("span", { text: L("Otwórz workflow na GitHubie", "Open the workflow on GitHub") }))),
+            h("li", {}, h("b", { text: "Pull request" }),
               h("p", { text: p.publish
-                ? L("Przebieg pobiera dane, liczy model, sprawdza wynik drugą implementacją i składa propozycję z porównaniem do modelu wybranego teraz. Scalenie propozycji (Merge) to zatwierdzenie: aplikacja klienta dostaje nowy input.", "The run downloads the data, computes the model, checks the result with the second implementation and files a proposal with a comparison against the model selected now. Merging the proposal is the approval: the client app gets its new input.")
-                : L("Przebieg pobiera dane, liczy model, sprawdza wynik drugą implementacją i składa propozycję z nowym wierszem tabeli podejść. Scalenie propozycji (Merge) dopisuje go tutaj.", "The run downloads the data, computes the model, checks the result with the second implementation and files a proposal with the new row of the table of approaches. Merging the proposal adds it here.") }))),
-          h("details", {}, h("summary", { class: "hint", style: "cursor:pointer", text: L("To samo z terminala", "The same from a terminal") }), codeBox("command", command, "margin-top:8px"))))),
+                ? L("Przebieg: pobranie danych z weryfikacją sumy kontrolnej, kalibracja, weryfikacja niezależną reimplementacją, pull request z porównaniem do kalibracji produkcyjnej. Scalenie wdraża kalibrację: aplikacja klienta otrzymuje nowy input.", "The run: data download with a checksum, calibration, verification by the independent reimplementation, a pull request with a comparison against the production calibration. Merging deploys the calibration: the client app receives its new input.")
+                : L("Przebieg: pobranie danych z weryfikacją sumy kontrolnej, kalibracja, weryfikacja niezależną reimplementacją, pull request z zapisem kalibracji. Scalenie dodaje ją do rejestru.", "The run: data download with a checksum, calibration, verification by the independent reimplementation, a pull request with the calibration record. Merging adds it to the registry.") }))),
+          h("details", {}, h("summary", { class: "hint", style: "cursor:pointer", text: "GitHub CLI" }), codeBox("command", command, "margin-top:8px"))))),
   ];
 }
 
-/* ================================================================ view: how it works */
+/* ================================================================ view: methodology */
+function macroCard() {
+  const m = W.macro, short = sha => sha.slice(0, 12) + "…";
+  return card(L("Dane zewnętrzne: predyktory makroekonomiczne", "External data: macro-economic predictors"),
+    L(`Źródło: ${m.database}. Stan bazy z ${dNum(iso(m.retrieved))}; prawa: „${m.terms}”.`, `Source: ${m.database}. Vintage of ${dNum(iso(m.retrieved))}; rights: “${m.terms}”.`),
+    h("div", { class: "body prose", id: "macro" },
+      table([L("Seria", "Series"), L("Zawartość", "Content"), L("Wydawca · publikacja", "Publisher · release"), L("Jednostka · częstotliwość", "Units · frequency"), L("Zakres", "Range"), "SHA-256"],
+        m.series.map(s => [h("a", { href: s.page, target: "_blank", rel: "noopener", text: s.id }), `${pick(SERIES[s.id])} (${s.title})`, `${s.source} · ${s.release}`, `${s.units} · ${s.frequency}`,
+          `${s.first.slice(0, 7)} ${DASH} ${s.last.slice(0, 7)}`, h("code", { text: short(s.sha256) })]), 6),
+      para(L(`<b>Reguła publikacji.</b> Wartość miesiąca m jest dostępna od pierwszego dnia miesiąca m + ${m.lag_months}: jedna reguła dla wszystkich serii, po bezpiecznej stronie kalendarzy publikacji. Dla planu sporządzanego w dniu D ostatni dostępny miesiąc to L = miesiąc(D) − ${m.lag_months}. Każdy fold i plan końcowy czytają wyłącznie miesiące do L.`,
+        `<b>Publication rule.</b> The value of month m is available from the first day of month m + ${m.lag_months}: one rule for all series, on the safe side of the release calendars. For a plan drawn on day D the latest available month is L = month(D) − ${m.lag_months}. Every fold and the final plan read months up to L only.`)),
+      table([L("Predyktor", "Predictor"), L("Seria", "Series"), L("Definicja", "Definition"), L("Opis", "Description")],
+        m.names.map(name => [h("code", { text: name }), MACRO[name].series, h("code", { text: MACRO[name].formula }), pick(MACRO[name].say)]), 4),
+      para(L("<b>Własności.</b> Predyktory są zmianami, nie poziomami, i są stałe w obrębie jednego planu: wspólne dla produktów i horyzontów. Serie niewyrównane sezonowo, ponieważ wyrównanie sezonowe jest przeliczane wstecz. Pliki odpowiadają stanowi bazy z dnia pobrania, nie wydaniom archiwalnym: ewentualna późniejsza korekta wartości opublikowanej nie jest odtwarzana. Plik niezgodny z zapisaną sumą kontrolną jest odrzucany.",
+        "<b>Properties.</b> The predictors are changes, not levels, and are constant within one plan: shared by products and horizons. The series are not seasonally adjusted, because seasonal adjustment is recomputed backwards. The files are the vintage of the retrieval day, not archived releases: a later correction of a published value is not reconstructed. A file that does not match its recorded checksum is refused.")),
+      h("ol", { class: "refs", id: "macroRefs" }, ...m.series.map(s => h("li", {}, fredCitation(s))))));
+}
 function viewHow() {
   const r = NOW;
   const steps = [
-    [L("Dane", "Data"), L(`Przebieg pobiera pliki M5 z Zenodo i sprawdza sumę kontrolną archiwum. Liczy się sprzedaż sklepu ${r.data.store}: ${nProducts(r.data.products)}, pełne tygodnie od ${span(r.data.first_week, r.data.last_week_end)} (${F.int(r.data.weeks)}). Gdy przybędą nowe tygodnie, ten sam przebieg policzy wszystko od nowa: to jest rekalibracja.`,
-      `The run downloads the M5 files from Zenodo and verifies the checksum of the archive. What counts is the sales of store ${r.data.store}: ${nProducts(r.data.products)}, the full weeks of ${span(r.data.first_week, r.data.last_week_end)} (${F.int(r.data.weeks)}). When new weeks arrive, the same run computes everything again: that is a recalibration.`)],
-    [L("Testy", "Tests"), L(`Testów jest ${N_TESTS}. W każdym osobny model uczy się tylko na tygodniach sprzed startu planu i przewiduje rok (${nWeeks(r.data.horizon)}), którego nie widział. Żadna zmienna, żaden współczynnik i żadna granica nie korzysta z niczego po starcie.`,
-      `There are ${N_TESTS} tests. In each a separate model learns only from the weeks before the plan starts and forecasts a year (${nWeeks(r.data.horizon)}) it has not seen. No variable, no coefficient and no bound uses anything from the start on.`)],
-    [L("Model końcowy i plan", "The final model and the plan"), L(`Model końcowy uczy się na wszystkich ${F.int(r.data.weeks)} tygodniach i daje plan na rok po końcu danych (${nWeeks(r.data.horizon)}). Roczną ilość daje model; linia tygodni rozkłada ją na tygodnie.`,
-      `The final model learns from all ${F.int(r.data.weeks)} weeks and gives the plan of the year after the end of the data (${nWeeks(r.data.horizon)}). The model gives the yearly quantity; the weekly line spreads it over the weeks.`)],
-    [L("Kontrola", "Check"), L("Druga implementacja, napisana osobno i bez kodu modelu, liczy wyniki od nowa z surowych plików i porównuje je liczba po liczbie. Zapis kalibracji dostaje pieczęć tylko przy zerze różnic; bez pieczęci nie pojawi się w tej tabeli i nie trafi do aplikacji klienta.",
-      "A second implementation, written separately and without the model's code, computes the results again from the raw files and compares them number by number. The record of a calibration is stamped only at zero differences; without the stamp it does not appear in this table and cannot reach the client app.")],
-    [L("Propozycja", "Proposal"), L("Przebieg niczego nie zmienia na stronie. Składa propozycję (pull request) z zapisem kalibracji i zestawieniem z modelem wybranym teraz.", "The run changes nothing on the site. It files a proposal (a pull request) with the record of the calibration and a comparison against the model selected now.")],
-    [L("Zatwierdzenie", "Approval"), L("Scalenie propozycji (Merge) to Twoja decyzja. Po niej strona buduje się sama: ta pracownia dostaje nowy wiersz, a przy propozycji inputu aplikacja klienta dostaje nowe wyniki. Propozycje scalaj po kolei: każda niesie własną wersję tej strony, więc po scaleniu jednej tę, która była policzona wcześniej, uruchom jeszcze raz.",
-      "Merging the proposal is your decision. After it the site rebuilds itself: this workbench gets a new row and, for a proposed input, the client app gets its new results. Merge proposals one at a time: each carries its own build of this page, so after one is merged, run again the one that was computed before it.")],
+    [L("Dane", "Data"), L(`Pliki M5 z Zenodo; weryfikacja sumy kontrolnej archiwum. Zakres: sklep ${r.data.store}, ${nProducts(r.data.products)}, pełne tygodnie ${span(r.data.first_week, r.data.last_week_end)} (${F.int(r.data.weeks)}). Nowe tygodnie w danych oznaczają rekalibrację tym samym workflow.`,
+      `The M5 files from Zenodo; the checksum of the archive is verified. Scope: store ${r.data.store}, ${nProducts(r.data.products)}, the full weeks ${span(r.data.first_week, r.data.last_week_end)} (${F.int(r.data.weeks)}). New weeks in the data mean a recalibration by the same workflow.`)],
+    [L("Ocena out-of-sample", "Out-of-sample evaluation"), L(`${foldsText(r)} Predyktory, efekty kalendarza i ograniczenie prognozy korzystają wyłącznie z danych sprzed originu.`,
+      `${foldsText(r)} Predictors, calendar effects and the forecast cap use nothing but the data before the origin.`)],
+    [L("Model końcowy i plan", "Final model and plan"), L(`Model końcowy jest uczony na wszystkich ${nWeeks(r.data.weeks)} danych i wyznacza plan na ${nWeeks(r.data.horizon)} po końcu danych. Ilość roczna produktu pochodzi z modelu, rozkład na tygodnie z profilu tygodniowego działu.`,
+      `The final model is trained on all ${nWeeks(r.data.weeks)} of the data and sets the plan for the ${nWeeks(r.data.horizon)} after the end of the data. A product's yearly quantity comes from the model, its split over the weeks from the department's weekly profile.`)],
+    [L("Weryfikacja", "Verification"), L("Niezależna reimplementacja (numpy, pandas; bez kodu pakietu) odtwarza wyniki z surowych plików i prognoz modelu, wartość po wartości. Zapis kalibracji otrzymuje znacznik weryfikacji wyłącznie przy zerze rozbieżności; zapis bez znacznika nie trafia do rejestru ani do aplikacji klienta.",
+      "An independent reimplementation (numpy, pandas; none of the package's code) reproduces the results from the raw files and the model's forecasts, value by value. A calibration record is stamped only at zero mismatches; a record without the stamp reaches neither the registry nor the client app.")],
+    [L("Pull request", "Pull request"), L("Workflow nie zapisuje na gałęzi main. Wynikiem jest gałąź z zapisem kalibracji i pull request z porównaniem do kalibracji produkcyjnej.", "The workflow does not write to the main branch. Its result is a branch with the calibration record and a pull request with a comparison against the production calibration.")],
+    [L("Wdrożenie", "Deployment"), L("Scalenie pull requestu publikuje stronę: rejestr otrzymuje nową kalibrację, a w trybie kandydata na produkcję aplikacja klienta otrzymuje nowy input. Każdy pull request zawiera własną kompilację tej strony, dlatego po scaleniu jednego wcześniej obliczone wymagają ponownego uruchomienia.",
+      "Merging the pull request publishes the site: the registry receives the new calibration and, for a production candidate, the client app receives its new input. Every pull request carries its own build of this page, so after one is merged those computed before it need a new run.")],
   ];
   const rules = [
-    [L("Wybór na starszych testach", "The choice is made on the older tests"), L(`Podejścia porównuje się na najstarszych testach (${CHOICE}). Późniejsze (${N_TESTS - CHOICE}) tylko pokazują, ile wybór jest wart.`, `Approaches are compared on the oldest tests (${CHOICE}). The later ones (${N_TESTS - CHOICE}) only show what the choice is worth.`)],
-    [L("Trening to nie test", "Training is not a test"), L("Trening (model końcowy na latach, które widział) pokazujemy obok testu, żeby było widać, ile model zapamiętał. O jakości planu mówi tylko test.", "Training (the final model on years it has seen) is shown next to the test, so that what the model has memorised is visible. Only the test speaks for the quality of the plan.")],
-    [L("Mała różnica to nie powód do wymiany", "A small difference is no reason to switch"), L(`R² roku produktu modelu wybranego teraz waha się między testami od ${F.pct(r.accuracy.year.test_r2_range[0])} do ${F.pct(r.accuracy.year.test_r2_range[1])}. Testy nachodzą na siebie, a każde kolejne porównanie na tych samych latach zwiększa szansę, że wygra przypadek. Różnica mniejsza niż ten rozrzut nie jest podstawą do zmiany.`,
-      `The R² of the product-year of the model selected now ranges between the tests from ${F.pct(r.accuracy.year.test_r2_range[0])} to ${F.pct(r.accuracy.year.test_r2_range[1])}. The tests overlap, and every further comparison on the same years raises the odds that chance wins. A difference smaller than this spread is no ground for a change.`)],
-    [L("Równe wagi", "Equal weights"), L("Linia tygodni to średnia zaznaczonych prognoz z równymi wagami. Żadnej wagi nie dobieramy do danych.", "The weekly line is the mean of the selected forecasts with equal weights. No weight is fitted to the data.")],
-    [L("Te same wiersze uczące", "The same training rows"), L("Każdy algorytm i każdy zestaw zmiennych uczy się na tych samych wierszach i jest testowany na tych samych latach. Różnica w wyniku to różnica podejścia.", "Every algorithm and every set of variables learns from the same rows and is tested on the same years. A difference in the result is a difference of approach.")],
-    [L("Do klienta trafia tylko to, co aplikacja umie opisać", "Only what the app can explain reaches the client"), L("Aplikacja klienta tłumaczy model słowami i równaniami. Kalibrację, której nie umie opisać zgodnie z prawdą, można zmierzyć, ale nie opublikować.", "The client app explains the model in words and equations. A calibration it cannot describe truthfully can be measured, not published.")],
+    [L("Selekcja na foldach walidacyjnych", "Selection on the validation folds"), L(`Konfiguracje porównuje się na najstarszych foldach (${CHOICE}). Foldy hold-out (${N_TESTS - CHOICE}) raportują błąd generalizacji i nie są kryterium.`, `Configurations are compared on the oldest folds (${CHOICE}). The hold-out folds (${N_TESTS - CHOICE}) report the generalisation error and are not a criterion.`)],
+    [L("In-sample nie jest miarą jakości", "In-sample is not a measure of quality"), L("Wartości in-sample (model końcowy na originach, które widział) są raportowane obok out-of-sample jako miara przeuczenia. Jakość planu opisują wyłącznie wartości out-of-sample.", "In-sample values (the final model on origins it has seen) are reported beside the out-of-sample ones as a measure of overfitting. Only out-of-sample values describe the quality of the plan.")],
+    [L("Próg zmiany modelu produkcyjnego", "Threshold for changing the production model"), L(`${M.year()} kalibracji produkcyjnej zmienia się między foldami od ${F.pct(r.accuracy.year.test_r2_range[0])} do ${F.pct(r.accuracy.year.test_r2_range[1])}. Foldy nakładają się w czasie, a każde kolejne porównanie na tych samych latach zwiększa ryzyko selekcji przypadkowej. Przewaga mniejsza niż ten rozrzut nie uzasadnia zmiany.`,
+      `The ${M.year()} of the production calibration ranges across folds from ${F.pct(r.accuracy.year.test_r2_range[0])} to ${F.pct(r.accuracy.year.test_r2_range[1])}. The folds overlap in time, and every further comparison on the same years raises the risk of selecting by chance. A lead smaller than this spread does not justify a change.`)],
+    [L("Wagi równe", "Equal weights"), L("Profil tygodniowy jest średnią arytmetyczną wybranych prognoz. Wagi nie są estymowane.", "The weekly profile is the arithmetic mean of the selected forecasts. No weight is estimated.")],
+    [L("Wspólny zbiór uczący", "One training set"), L("Każdy algorytm i każdy zestaw predyktorów uczy się na tych samych wierszach (losowanie zależy wyłącznie od originu) i jest oceniany na tych samych foldach. Różnica wyniku jest różnicą konfiguracji.", "Every algorithm and every set of predictors is trained on the same rows (the sampling depends on the origin only) and evaluated on the same folds. A difference in the result is a difference of configuration.")],
+    [L("Bramka wdrożenia", "Deployment gate"), L("Inputem aplikacji klienta może zostać wyłącznie kalibracja, którą aplikacja dokumentuje zgodnie ze stanem faktycznym: estymator, funkcja straty, skład profilu tygodniowego. Pozostałe kalibracje pozostają eksperymentami.", "Only a calibration the client app documents truthfully can become its input: estimator, loss, composition of the weekly profile. The other calibrations stay experiments.")],
+  ];
+  const measures = [
+    [M.year(), L("ilość produktu w 52 tygodniach foldu", "a product's quantity over the 52 weeks of a fold"), L("wszystkie foldy: R² łączne po produktach i foldach; walidacja i hold-out: średnia R² foldów", "all folds: R² pooled over products and folds; validation and hold-out: mean of the folds' R²")],
+    [M.month(), L("ilość produktu w miesiącu kalendarzowym; tydzień wchodzi z udziałem swoich dni", "a product's quantity in a calendar month; a week counts with the share of its days"), L("R² łączne po produktach, miesiącach i foldach", "R² pooled over products, months and folds")],
+    [M.week(), L("suma sprzedaży sklepu w tygodniu", "the store's total sales of a week"), L("R² w obrębie roku testowego (52 obserwacje), średnia foldów", "R² within the tested year (52 observations), mean of the folds")],
+    ["WAPE", L("ilość produktu w 52 tygodniach foldu", "a product's quantity over the 52 weeks of a fold"), L("Σ|y − ŷ| / Σy łącznie po produktach i foldach", "Σ|y − ŷ| / Σy pooled over products and folds")],
+    ["MAPE", L("suma sprzedaży sklepu w tygodniu, y > 0", "the store's total sales of a week, y > 0"), L("średnia |y − ŷ| / y w foldzie, średnia foldów", "mean of |y − ŷ| / y within a fold, mean of the folds")],
+    [L("Błąd sumy rocznej", "Error of the yearly total"), L("suma sprzedaży sklepu w 52 tygodniach foldu", "the store's total sales over the 52 weeks of a fold"), L("|Σŷ − Σy| / Σy w foldzie, średnia foldów", "|Σŷ − Σy| / Σy within a fold, mean of the folds")],
+    ["In-sample", L("te same obserwacje co out-of-sample", "the same observations as out-of-sample"), L(`model końcowy, prognoza na ${nWeeks(r.data.horizon)} z każdego originu przeszłości${FOLD_STEP ? ` co ${nWeeks(FOLD_STEP)}` : ""}`, `the final model, a forecast of ${nWeeks(r.data.horizon)} from every past origin${FOLD_STEP ? `, ${nWeeks(FOLD_STEP)} apart` : ""}`)],
+    [L("Ważność permutacyjna", "Permutation importance"), L("prognozy produkt × tydzień najnowszego foldu", "product-week forecasts of the most recent fold"), L("względny wzrost WAPE po łącznej permutacji kolumn grupy między wierszami", "relative rise of the WAPE after a joint permutation of a group's columns across rows")],
   ];
   return [
     h("div", {},
-      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${r.data.store}`, `The workbench of the model · Walmart store ${r.data.store}`) }),
-      h("h1", { text: L("Od kliknięcia do nowego planu", "From a click to a new plan") }),
-      h("p", { class: "lead", text: L("Przeliczenie działa na serwerach GitHuba, nie w przeglądarce. Ta strona pokazuje wyniki i pisze ustawienia; niczego nie liczy i niczego nie zmienia sama.", "A run works on GitHub's servers, not in the browser. This page shows results and writes settings; it computes nothing and changes nothing by itself.") })),
-    card(L("Droga jednego przeliczenia", "The path of one run"), null, h("ol", { class: "path", id: "pathSteps" }, ...steps.map(([title, text]) => h("li", {}, h("b", { text: title }), h("p", { text }))))),
-    card(L("Zasady, które pilnują liczb", "The rules that keep the numbers honest"), null, h("ul", { class: "rows", id: "rules" }, ...rules.map(([title, text]) => h("li", {}, h("b", { text: title }), h("p", { text }))))),
-    card(L("Literatura", "Literature"), L("Publikacje, na których opierają się podejścia i sposób ich porównywania.", "The publications the approaches and their comparison rest on."),
+      h("div", { class: "eyebrow", text: L(`Pracownia modelu · sklep Walmart ${r.data.store}`, `Model workbench · Walmart store ${r.data.store}`) }),
+      h("h1", { text: L("Metodyka", "Methodology") }),
+      h("p", { class: "lead", text: L("Potok kalibracji, protokół oceny, definicje miar, dane zewnętrzne i literatura. Strona jest statyczna: prezentuje zweryfikowane zapisy kalibracji i generuje konfigurację uruchomienia; obliczenia wykonuje GitHub Actions.",
+        "The calibration pipeline, the evaluation protocol, the definitions of the measures, external data and references. The page is static: it presents verified calibration records and generates the configuration of a run; GitHub Actions does the computing.") })),
+    card(L("Potok kalibracji", "Calibration pipeline"), null, h("ol", { class: "path", id: "pathSteps" }, ...steps.map(([title, text]) => h("li", {}, h("b", { text: title }), h("p", { text }))))),
+    card(L("Protokół oceny", "Evaluation protocol"), null, h("ul", { class: "rows", id: "rules" }, ...rules.map(([title, text]) => h("li", {}, h("b", { text: title }), h("p", { text }))))),
+    card(L("Definicje miar", "Definitions of the measures"), L("R² = 1 − Σ(y − ŷ)² / Σ(y − ȳ)²; wartość ujemna oznacza wynik gorszy od stałej ȳ.", "R² = 1 − Σ(y − ŷ)² / Σ(y − ȳ)²; a negative value is worse than the constant ȳ."),
+      h("div", { class: "body", id: "measures" }, table([L("Miara", "Measure"), L("Obserwacja", "Observation"), L("Agregacja", "Aggregation")], measures, 3))),
+    macroCard(),
+    card(L("Literatura", "References"), L("Algorytmy, kombinacja prognoz i ocena out-of-sample szeregów czasowych.", "Algorithms, forecast combination and the out-of-sample evaluation of time series."),
       h("div", { class: "body" }, h("ol", { class: "refs", id: "bibliography", style: "display:grid;gap:8px" }, ...Object.keys(REFS).map(k => h("li", { style: "font-size:13px;line-height:1.5;color:var(--ink-2)" }, REFS[k][0], REFS[k][1] ? [" ", h("a", { href: REFS[k][1], target: "_blank", rel: "noopener", text: L("otwórz", "open") })] : null))))),
   ];
 }
 
 /* ================================================================ shell and routing */
 const NAV = [
-  ["now", () => L("Wybrane teraz", "Selected now"), () => L("Wybrane", "Selected")],
-  ["approaches", () => L("Podejścia", "Approaches"), () => L("Podejścia", "Approaches")],
-  ["new", () => L("Nowe przeliczenie", "New run"), () => L("Nowe", "New run")],
-  ["how", () => L("Jak to działa", "How it works"), () => L("Jak działa", "How")],
+  ["now", () => L("Model produkcyjny", "Production model"), () => L("Produkcja", "Production")],
+  ["approaches", () => L("Eksperymenty", "Experiments"), () => L("Eksperymenty", "Experiments")],
+  ["new", () => L("Nowa kalibracja", "New calibration"), () => L("Nowa", "New")],
+  ["how", () => L("Metodyka", "Methodology"), () => L("Metodyka", "Methods")],
 ];
 const VIEW = { now: viewNow, approaches: viewApproaches, new: viewNew, how: viewHow };
 function store(key, value) { try { if (value === undefined) return localStorage.getItem("magazyn." + key); localStorage.setItem("magazyn." + key, value); } catch (e) { /* storage is a convenience only */ } return null; }
 function renderShell() {
   document.documentElement.lang = state.lang;
   document.documentElement.dataset.theme = state.theme;
-  document.title = L(`Magazyn: pracownia modelu, Walmart ${NOW.data.store}`, `Magazyn: the workbench of the model, Walmart ${NOW.data.store}`);
-  $("brandSub").textContent = L("pracownia modelu", "the workbench");
+  document.title = L(`Magazyn · pracownia modelu · Walmart ${NOW.data.store}`, `Magazyn · model workbench · Walmart ${NOW.data.store}`);
+  $("brandSub").textContent = L("pracownia modelu", "model workbench");
   fill($("storeCard"), h("small", { text: L("Sklep", "Store") }), h("b", { text: `Walmart ${NOW.data.store}` }), h("span", { text: `${stateName()}, USA` }),
     h("span", { text: `${nProducts(NOW.data.products)} · ${nWeeks(NOW.data.weeks)}` }));
   const links = short => NAV.map(([id, long, brief]) => h("a", { href: "#/" + id, "data-view": id, "aria-current": id === state.view ? "page" : null }, icon(id), h("span", { text: short ? brief() : long() })));
   fill($("nav"), ...links(false));
   fill($("dock"), ...links(true));
-  fill($("clientLink"), icon("client"), h("span", { text: L("Aplikacja klienta", "The client app") }));
-  $("sideFoot").innerHTML = L(`Prawdziwa sprzedaż Walmart z konkursu M5.<br><b>Dane:</b> ${span(NOW.data.first_week, NOW.data.last_week_end)}<br><b>Zmierzone podejścia:</b> ${F.int(RECORDS.length)}`,
-    `Real Walmart sales from the M5 competition.<br><b>Data:</b> ${span(NOW.data.first_week, NOW.data.last_week_end)}<br><b>Approaches measured:</b> ${F.int(RECORDS.length)}`);
-  $("topStore").textContent = L("pracownia modelu", "the workbench");
+  fill($("clientLink"), icon("client"), h("span", { text: L("Aplikacja klienta", "Client app") }));
+  $("sideFoot").innerHTML = L(`<b>Produkcja:</b> ${NOW.id}<br><b>Dane:</b> M5, ${span(NOW.data.first_week, NOW.data.last_week_end)}<br><b>Kalibracje w rejestrze:</b> ${F.int(RECORDS.length)}`,
+    `<b>Production:</b> ${NOW.id}<br><b>Data:</b> M5, ${span(NOW.data.first_week, NOW.data.last_week_end)}<br><b>Calibrations in the registry:</b> ${F.int(RECORDS.length)}`);
+  $("topStore").textContent = L("pracownia modelu", "model workbench");
   $("viewTitle").textContent = NAV.find(n => n[0] === state.view)[1]();
-  $("viewStore").textContent = L(`Pracownia modelu · sklep Walmart ${NOW.data.store} · ${stateName()}`, `The workbench of the model · Walmart store ${NOW.data.store} · ${stateName()}`);
+  $("viewStore").textContent = L(`Pracownia modelu · sklep Walmart ${NOW.data.store} · ${stateName()}`, `Model workbench · Walmart store ${NOW.data.store} · ${stateName()}`);
   fill($("tools"),
     h("div", { class: "seg", role: "group", "aria-label": L("Język", "Language") },
       ...["pl", "en"].map(code => h("button", { "data-lang": code, "aria-pressed": String(state.lang === code), onclick: () => setLang(code), text: code.toUpperCase() }))),
     h("button", { class: "icon-btn", id: "theme", "aria-label": L("Zmień motyw: jasny lub ciemny", "Switch theme: light or dark"), title: L("Motyw jasny lub ciemny", "Light or dark theme"), onclick: () => { state.theme = state.theme === "dark" ? "light" : "dark"; store("theme", state.theme); renderShell(); } }, icon(state.theme === "dark" ? "sun" : "moon")));
   fill($("drClose"), icon("close"));
   $("drClose").setAttribute("aria-label", L("Zamknij", "Close"));
-  $("foot").textContent = L(`Pracownia modelu Magazyn działa na publicznych danych sprzedaży Walmart z konkursu M5: sklep ${NOW.data.store}, ${stateName()}. Strona zbudowana ${dNum(iso(W.generated))}, Magazyn ${W.version}.`,
-    `The Magazyn workbench runs on public Walmart sales data from the M5 competition: store ${NOW.data.store}, ${stateName()}. Page built on ${dNum(iso(W.generated))}, Magazyn ${W.version}.`);
+  $("foot").textContent = L(`Magazyn ${W.version} · pracownia modelu. Dane: publiczny zbiór M5 (sprzedaż Walmart), sklep ${NOW.data.store}, ${stateName()}. Kompilacja strony: ${dNum(iso(W.generated))}.`,
+    `Magazyn ${W.version} · model workbench. Data: the public M5 dataset (Walmart sales), store ${NOW.data.store}, ${stateName()}. Page build: ${dNum(iso(W.generated))}.`);
 }
 function render(enter = false) {
   renderShell();
@@ -594,4 +736,4 @@ addEventListener("hashchange", route);
 })();
 
 /* For the browser tests: the page's own data and actions, so a test can compare them with the records. */
-window.PRACOWNIA = { W, RECORDS, NOW, state, F, codeOf, blockedOf, recordOf, sortedRecords, asked, QUESTIONS, approach, go, setLang, openRecord, usePick, render, REFS, LEARNER, MEMBER };
+window.PRACOWNIA = { W, RECORDS, NOW, state, F, codeOf, blockedOf, recordOf, sortedRecords, asked, QUESTIONS, approach, go, setLang, openRecord, usePick, render, REFS, LEARNER, MEMBER, GROUP, MACRO, SERIES, registryCsv, CSV_COLUMNS };

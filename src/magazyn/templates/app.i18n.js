@@ -68,5 +68,6 @@ const NAMES = {
     season: ["sezon (te same tygodnie w poprzednich latach)", "season (the same weeks in earlier years)"],
     climate: ["klimat (długość dnia, promieniowanie słoneczne)", "climate (day length, solar radiation)"],
     events: ["święta i wydarzenia", "holidays and events"], calendar: ["kalendarz (dni SNAP, dzień miesiąca)", "calendar (SNAP days, day of the month)"],
+    macro: ["gospodarka (bezrobocie, inflacja, cena paliwa)", "economy (unemployment, inflation, fuel price)"],
   },
 };

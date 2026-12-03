@@ -30,7 +30,12 @@ Two choices are left to the person who calibrates the model (ModelConfig):
               boosted trees with a Poisson loss (the default), the same trees
               with a squared error, or a Poisson regression with a ridge penalty
     groups    the groups of variables the learner may use (GROUPS); a group
-              left out is never shown to it
+              left out is never shown to it. The published plan uses the six
+              groups of BASE_GROUPS, which need nothing but the sales files and
+              the calendar. The seventh, macro, reads three series of U.S.
+              statistical agencies as they were published before the day of
+              each plan (macro.py); its columns exist only for a calibration
+              that chooses it.
 """
 
 from __future__ import annotations
@@ -45,6 +50,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.linear_model import PoissonRegressor
 
 from . import climate, events
+from . import macro as mc
 
 HORIZON = 52
 MIN_HISTORY = 13  # weeks since the first sale before a product is forecast
@@ -60,7 +66,10 @@ GROUPS = {
     "climate": ["day_length", "radiation", "day_length_change"],
     "events": ["ev_", "n_sporting", "n_cultural", "n_national", "n_religious", "rel_", "closed_days"],
     "calendar": ["snap_days", "anchor_snap_days", "day_of_month"],
+    "macro": ["macro_"],
 }
+# The groups every calibration can be given without any data beyond the sales files; the default of a calibration.
+BASE_GROUPS = ("level", "assortment", "season", "climate", "events", "calendar")
 # The algorithms a calibration can choose from. The first is the one the published plan was made with.
 LEARNERS = ("boosting_poisson", "boosting_squared", "glm_poisson")
 GLM_ALPHA = 1e-3  # ridge penalty of the Poisson regression: enough to settle collinear columns, not tuned
@@ -110,7 +119,12 @@ def _fill_price(price: np.ndarray) -> np.ndarray:
 class FeatureBuilder:
     """Turns the weekly panel into model rows for any origin and set of horizons."""
 
-    def __init__(self, units: np.ndarray, price: np.ndarray, dept: np.ndarray, cat: np.ndarray, drivers: Drivers):
+    def __init__(self, units: np.ndarray, price: np.ndarray, dept: np.ndarray, cat: np.ndarray, drivers: Drivers,
+                 macro: np.ndarray | None = None):
+        """`macro`: row o holds the macro-economic variables of a plan drawn when o weeks are known (macro.origin_table).
+
+        Left out, the table of variables is the one of the published plan; given, its columns come last.
+        """
         self.y = np.asarray(units, dtype=np.float64)
         self.n, self.T = self.y.shape
         self.dept = np.asarray(dept, dtype=np.int64)
@@ -132,7 +146,11 @@ class FeatureBuilder:
         np.add.at(d_tot, self.dept, self.y)
         self.dcs = np.concatenate([np.zeros((self.n_dept, 1)), np.cumsum(d_tot, axis=1)], axis=1)
         self.scs = np.concatenate([[0.0], np.cumsum(self.y.sum(axis=0))])
-        self.names = self._names()
+        self.macro = None if macro is None else np.asarray(macro, dtype=np.float64)
+        if self.macro is not None and (self.macro.shape != (self.macro.shape[0], len(mc.NAMES)) or self.macro.shape[0] < self.T + 1
+                                       or not np.isfinite(self.macro).all()):
+            raise ValueError(f"macro must hold {len(mc.NAMES)} finite values for every origin from 0 to {self.T}")
+        self.names = self._names() + (list(mc.NAMES) if self.macro is not None else [])
         self.categorical = [self.names.index("dept"), self.names.index("cat")]
 
     # ------------------------------------------------------------------ names
@@ -286,14 +304,18 @@ class FeatureBuilder:
         anchor_cal[t52 < 0] = np.nan
 
         n_origin, n_anchor = origin_feats.shape[1], len(anchors)
-        X = np.empty((n_e * n_h, n_origin + n_anchor + anchor_cal.shape[1] + 1 + cal.shape[1]), dtype=np.float32)
+        n_macro = 0 if self.macro is None else self.macro.shape[1]
+        X = np.empty((n_e * n_h, n_origin + n_anchor + anchor_cal.shape[1] + 1 + cal.shape[1] + n_macro), dtype=np.float32)
         X[:, :n_origin] = np.repeat(origin_feats, n_h, axis=0)
         for k, a in enumerate(anchors):
             X[:, n_origin + k] = np.asarray(a, dtype=np.float32).reshape(-1)
         c0 = n_origin + n_anchor
         X[:, c0 : c0 + anchor_cal.shape[1]] = np.tile(anchor_cal, (n_e, 1))
         X[:, c0 + anchor_cal.shape[1]] = np.tile(horizons.astype(np.float32), n_e)
-        X[:, c0 + anchor_cal.shape[1] + 1 :] = np.tile(cal[t], (n_e, 1))
+        c1 = c0 + anchor_cal.shape[1] + 1
+        X[:, c1 : c1 + cal.shape[1]] = np.tile(cal[t], (n_e, 1))
+        if n_macro:
+            X[:, c1 + cal.shape[1] :] = self.macro[o]  # known on the day of the plan: the same for every product and week ahead
 
         target = np.full((n_e, n_h), np.nan)
         in_data = t < self.T
@@ -314,7 +336,7 @@ class ModelConfig:
     first_origin: int = 26
     seed: int = 20261201
     learner: str = "boosting_poisson"  # one of LEARNERS
-    groups: tuple[str, ...] = tuple(GROUPS)  # the groups of variables the learner may use
+    groups: tuple[str, ...] = BASE_GROUPS  # the groups of variables the learner may use
 
     def __post_init__(self):
         if self.learner not in LEARNERS:
@@ -334,16 +356,19 @@ def cache_identity(cfg: ModelConfig) -> dict:
     out = {k: (list(v) if isinstance(v, tuple) else v) for k, v in cfg.__dict__.items()}
     if out["learner"] == LEARNERS[0]:
         del out["learner"]
-    if tuple(out["groups"]) == tuple(GROUPS):
+    if tuple(out["groups"]) == BASE_GROUPS:
         del out["groups"]
     return out
 
 
 def used_columns(names: list[str], cfg: ModelConfig) -> list[int] | None:
-    """Columns of the full table of variables the learner is shown; None when it is shown all of them."""
-    if tuple(cfg.groups) == tuple(GROUPS):
-        return None
+    """Columns of the table of variables the learner is shown; None when it is shown all of them."""
     cols = group_columns(names)
+    absent = [g for g in cfg.groups if not cols[g]]
+    if absent:
+        raise ValueError(f"the calibration uses {', '.join(absent)}, but the table of variables holds no such column")
+    if all(g in cfg.groups for g in GROUPS if cols[g]):
+        return None
     return sorted(j for g in cfg.groups for j in cols[g])
 
 
