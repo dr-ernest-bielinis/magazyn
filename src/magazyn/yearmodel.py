@@ -23,22 +23,66 @@ The same model gives three things:
     test forecasts 52-week forecasts from past origins by models that saw
                    nothing after their origin (rolling-origin folds)
     the plan       52-week forecast from the end of the data
+
+Two choices are left to the person who calibrates the model (ModelConfig):
+
+    learner   the algorithm that turns the rows into a forecast (LEARNERS):
+              boosted trees with a Poisson loss (the default), the same trees
+              with a squared error, or a Poisson regression with a ridge penalty
+    groups    the groups of variables the learner may use (GROUPS); a group
+              left out is never shown to it
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.linear_model import PoissonRegressor
 
 from . import climate, events
 
 HORIZON = 52
 MIN_HISTORY = 13  # weeks since the first sale before a product is forecast
 ANCHOR_HALF_WIDTHS = (0, 1, 2, 6)  # windows of 1, 3, 5 and 13 weeks around the same week a year earlier
+
+# The variables of the model in groups. A key is a variable's name or, with a trailing underscore, the start of one.
+GROUPS = {
+    "level": ["log_level", "r4", "r13", "r26", "last1", "last2", "growth", "growth13", "r13_last_year",
+              "zero_share", "cv", "age", "weeks_since_sale", "dept_growth", "store_growth"],
+    "assortment": ["log_price", "price_vs_dept", "dept", "cat"],
+    "season": ["same_week_", "two_years_5", "dept_same_week_", "dept_two_years_5", "store_same_week_5",
+               "anchor_rel_", "day_of_year", "sin", "cos", "month", "horizon"],
+    "climate": ["day_length", "radiation", "day_length_change"],
+    "events": ["ev_", "n_sporting", "n_cultural", "n_national", "n_religious", "rel_", "closed_days"],
+    "calendar": ["snap_days", "anchor_snap_days", "day_of_month"],
+}
+# The algorithms a calibration can choose from. The first is the one the published plan was made with.
+LEARNERS = ("boosting_poisson", "boosting_squared", "glm_poisson")
+GLM_ALPHA = 1e-3  # ridge penalty of the Poisson regression: enough to settle collinear columns, not tuned
+GLM_TAIL = 0.001  # share of the training rows at each end of a variable that is pulled in to the value at its edge
+
+
+def group_columns(names: list[str]) -> dict[str, list[int]]:
+    """The columns of every group of variables; every variable belongs to exactly one group."""
+    cols: dict[str, list[int]] = {g: [] for g in GROUPS}
+    for j, name in enumerate(names):
+        hits = [g for g, keys in GROUPS.items()
+                if any(name == k or (k.endswith("_") and name.startswith(k)) or (k in ("sin", "cos") and name[:3] == k)
+                       for k in keys)]
+        # the anchor_* names are more specific than rel_ / snap_days and win
+        if name.startswith("anchor_rel_"):
+            hits = ["season"]
+        elif name == "anchor_snap_days":
+            hits = ["calendar"]
+        if len(hits) != 1:
+            raise ValueError(f"feature {name!r} belongs to {hits}")
+        cols[hits[0]].append(j)
+    return cols
 
 
 @dataclass
@@ -269,6 +313,104 @@ class ModelConfig:
     long_share: float = 0.25  # share of the long-horizon rows kept (random, fixed seed)
     first_origin: int = 26
     seed: int = 20261201
+    learner: str = "boosting_poisson"  # one of LEARNERS
+    groups: tuple[str, ...] = tuple(GROUPS)  # the groups of variables the learner may use
+
+    def __post_init__(self):
+        if self.learner not in LEARNERS:
+            raise ValueError(f"unknown learner {self.learner!r}; choose from {', '.join(LEARNERS)}")
+        chosen = tuple(self.groups)
+        unknown = [g for g in chosen if g not in GROUPS]
+        if unknown or not chosen or len(set(chosen)) != len(chosen):
+            raise ValueError(f"groups must be a non-empty selection of {', '.join(GROUPS)} without repeats; got {list(chosen)}")
+        object.__setattr__(self, "groups", tuple(g for g in GROUPS if g in chosen))  # one order for one selection
+
+
+def cache_identity(cfg: ModelConfig) -> dict:
+    """What a cache of forecasts must know about the model.
+
+    A choice left at its default is not written, so forecasts cached before the choice existed stay valid.
+    """
+    out = {k: (list(v) if isinstance(v, tuple) else v) for k, v in cfg.__dict__.items()}
+    if out["learner"] == LEARNERS[0]:
+        del out["learner"]
+    if tuple(out["groups"]) == tuple(GROUPS):
+        del out["groups"]
+    return out
+
+
+def used_columns(names: list[str], cfg: ModelConfig) -> list[int] | None:
+    """Columns of the full table of variables the learner is shown; None when it is shown all of them."""
+    if tuple(cfg.groups) == tuple(GROUPS):
+        return None
+    cols = group_columns(names)
+    return sorted(j for g in cfg.groups for j in cols[g])
+
+
+class PoissonGLM:
+    """Poisson regression with a log link and a ridge penalty: linear in the variables on the log scale.
+
+    The trees take the table of variables as it is. A regression cannot, so every step below is learned
+    from the training rows and then applied unchanged to the rows that are forecast:
+
+        a missing value becomes the column's median, and a 0/1 column says it was missing;
+        a value beyond the column's GLM_TAIL or 1 - GLM_TAIL quantile is pulled in to that quantile
+        (one extreme ratio must not decide a forecast through the exponential);
+        numeric columns are brought to mean 0 and standard deviation 1, so one penalty fits them all;
+        a categorical column becomes one 0/1 column per level seen in training.
+    """
+
+    def __init__(self, categorical: list[int], alpha: float = GLM_ALPHA, tail: float = GLM_TAIL):
+        self.categorical, self.alpha, self.tail = list(categorical), alpha, tail
+
+    def get_params(self) -> dict:
+        return {"alpha": self.alpha, "tail": self.tail, "solver": "newton-cholesky", "max_iter": 200}
+
+    def _design(self, X: np.ndarray, learn: bool) -> np.ndarray:
+        """The table the regression sees, written into one array column by column (the tables are large)."""
+        if learn:
+            self.numeric_ = [j for j in range(X.shape[1]) if j not in self.categorical]
+            self.levels_ = [np.unique(X[:, j][np.isfinite(X[:, j])]) for j in self.categorical]
+            self.flagged_ = [k for k, j in enumerate(self.numeric_) if np.isnan(X[:, j]).any()]
+            self.median_, self.low_, self.high_, self.mean_, self.spread_ = (np.zeros(len(self.numeric_)) for _ in range(5))
+        n_numeric, n_flags = len(self.numeric_), len(self.flagged_)
+        design = np.empty((X.shape[0], n_numeric + n_flags + sum(len(v) for v in self.levels_)), dtype=np.float32)
+        flag_column = {k: n_numeric + f for f, k in enumerate(self.flagged_)}
+        for k, j in enumerate(self.numeric_):
+            column = design[:, k]
+            column[:] = X[:, j]
+            missing = np.isnan(column)
+            if learn and not missing.all():
+                self.low_[k], self.median_[k], self.high_[k] = np.quantile(column[~missing], [self.tail, 0.5, 1 - self.tail])
+            if k in flag_column:
+                design[:, flag_column[k]] = missing
+            column[missing] = self.median_[k]
+            np.clip(column, self.low_[k], self.high_[k], out=column)
+            if learn:
+                self.mean_[k] = column.mean(dtype=np.float64)
+                spread = column.std(dtype=np.float64)
+                self.spread_[k] = spread if spread > 0 else 1.0
+            column -= self.mean_[k]
+            column /= self.spread_[k]
+        at = n_numeric + n_flags
+        for j, values in zip(self.categorical, self.levels_):
+            for value in values:
+                design[:, at] = X[:, j] == value
+                at += 1
+        return design
+
+    def fit(self, X: np.ndarray, y: np.ndarray, sample_weight: np.ndarray | None = None) -> "PoissonGLM":
+        design = self._design(X, learn=True)
+        self.model_ = PoissonRegressor(alpha=self.alpha, solver="newton-cholesky", max_iter=200)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # a fit that did not converge, or fell back to another solver, is not a result
+            self.model_.fit(design, y, sample_weight=sample_weight)
+        self.n_columns_ = int(design.shape[1])
+        self.n_iter_ = int(self.model_.n_iter_)
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.model_.predict(self._design(X, learn=False))
 
 
 def training_set(fb: FeatureBuilder, cutoff: int, cfg: ModelConfig):
@@ -293,10 +435,17 @@ def training_set(fb: FeatureBuilder, cutoff: int, cfg: ModelConfig):
     return X, y, w / w.mean()
 
 
-def estimator(cfg: ModelConfig, categorical: list[int]) -> HistGradientBoostingRegressor:
-    """The model before it is fitted: boosted trees on binned variables, Poisson loss (log link), a fixed number of trees."""
+def estimator(cfg: ModelConfig, categorical: list[int]):
+    """The model before it is fitted.
+
+    boosting_poisson   boosted trees on binned variables, Poisson loss (log link), a fixed number of trees
+    boosting_squared   the same trees with a squared error on sales / level
+    glm_poisson        Poisson regression with a log link and a ridge penalty (PoissonGLM)
+    """
+    if cfg.learner == "glm_poisson":
+        return PoissonGLM(categorical)
     return HistGradientBoostingRegressor(
-        loss="poisson",
+        loss="poisson" if cfg.learner == "boosting_poisson" else "squared_error",
         max_iter=cfg.max_iter,
         learning_rate=cfg.learning_rate,
         max_leaf_nodes=cfg.max_leaf_nodes,
@@ -308,24 +457,37 @@ def estimator(cfg: ModelConfig, categorical: list[int]) -> HistGradientBoostingR
     )
 
 
-def fit(fb: FeatureBuilder, cutoff: int, cfg: ModelConfig) -> HistGradientBoostingRegressor:
+def fit(fb: FeatureBuilder, cutoff: int, cfg: ModelConfig):
     X, y, w = training_set(fb, cutoff, cfg)
+    use = used_columns(fb.names, cfg)
+    names, categorical = fb.names, fb.categorical
+    if use is not None:  # the learner never sees the variables of a group that was left out
+        X = X[:, use]
+        names = [fb.names[j] for j in use]
+        categorical = [use.index(j) for j in fb.categorical if j in use]
     # A short history leaves some variables without a single value (nothing two years back yet).
     # The trees cannot use such a column, and scikit-learn cannot bin it, so it becomes a constant.
     empty = np.isnan(X).all(axis=0)
     X[:, empty] = 0.0
-    model = estimator(cfg, fb.categorical)
+    model = estimator(cfg, categorical)
     model.fit(X, y, sample_weight=w)
     model.n_rows_ = int(len(y))
-    model.empty_columns_ = [fb.names[j] for j in np.flatnonzero(empty)]
+    model.empty_columns_ = [names[j] for j in np.flatnonzero(empty)]
+    model.columns_ = use
     return model
+
+
+def raw_predict(model, X: np.ndarray) -> np.ndarray:
+    """The model's multiplier of the level for rows of the full table of variables; never below zero."""
+    use = getattr(model, "columns_", None)
+    return np.maximum(model.predict(X if use is None else X[:, use]), 0.0)
 
 
 def predict(model, fb: FeatureBuilder, origin: int, horizons: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Forecast in units from one origin. Returns (product rows, forecast of shape (len(rows), len(horizons)))."""
     horizons = np.arange(1, HORIZON + 1) if horizons is None else np.asarray(horizons)
     X, level, _, rows, _ = fb.block(origin, horizons)
-    pred = model.predict(X) * level
+    pred = raw_predict(model, X) * level
     return rows.reshape(-1, len(horizons))[:, 0], pred.reshape(-1, len(horizons))
 
 

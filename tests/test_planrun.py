@@ -686,3 +686,110 @@ def test_cache_key_depends_on_the_model_settings_only(m5_zip):
     assert pr._cache_key(prep, FAST) == pr._cache_key(pr.prepare(m5_zip, FAST), FAST)
     # the weekly shape and the plan rule are applied after the cache: changing them must not retrain the model
     assert pr._cache_key(prep, FAST) == pr._cache_key(prep, replace(FAST, ridge=1.0, tolerance=0.1, margin=0.3, forecast_cap=1.5))
+    assert pr._cache_key(prep, FAST) == pr._cache_key(prep, replace(FAST, members=("model", "season")))
+    # another algorithm or another set of variables is another model
+    keys = {pr._cache_key(prep, replace(FAST, model=replace(FAST.model, **change)))
+            for change in ({}, {"learner": "boosting_squared"}, {"learner": "glm_poisson"}, {"groups": ("level", "season")})}
+    assert len(keys) == 4
+
+
+# ----------------------------------------------------------------------------- calibrations
+def test_settings_are_written_as_one_line_and_read_back():
+    assert pr.settings_code(pr.PlanConfig()) == "learner=boosting_poisson;groups=level,assortment,season,climate,events,calendar;line=model,copy,season"
+    cfg = pr.parse_settings(" line=season,model ; learner=glm_poisson;groups=events,level", FAST)
+    assert (cfg.model.learner, cfg.model.groups, cfg.members) == ("glm_poisson", ("level", "events"), ("model", "season"))
+    assert pr.settings_code(cfg) == "learner=glm_poisson;groups=level,events;line=model,season"
+    assert pr.parse_settings(pr.settings_code(cfg), FAST) == cfg and pr.parse_settings("", FAST) == FAST
+    # everything else of the base configuration is kept: the tests, the margin, the trees
+    assert (cfg.n_folds, cfg.margin, cfg.model.max_iter, cfg.model.seed) == (FAST.n_folds, FAST.margin, FAST.model.max_iter, FAST.model.seed)
+    for bad in ("learner=lightgbm", "groups=", "groups=level,weather", "line=model,model", "line=", "margin=0.9", "learner=glm_poisson;learner=glm_poisson",
+                "learner", "learner=glm_poisson;rm -rf /", "$(id)"):
+        with pytest.raises(ValueError):
+            pr.parse_settings(bad, FAST)
+    with pytest.raises(ValueError):
+        pr.PlanConfig(members=())
+    assert pr.PlanConfig(members=("season", "model")).members == ("model", "season")
+
+
+def test_a_calibration_is_named_by_its_settings_its_tests_and_its_data():
+    files = [{"name": "a.csv", "sha256": "11"}, {"name": "b.csv", "sha256": "22"}]
+    name = pr.calibration_id(FAST, files)
+    assert len(name) == 10 and name == pr.calibration_id(FAST, files[::-1])
+    others = {pr.calibration_id(cfg, f) for cfg, f in (
+        (replace(FAST, members=("model", "copy")), files), (replace(FAST, model=replace(FAST.model, learner="glm_poisson")), files),
+        (replace(FAST, model=replace(FAST.model, groups=("level",))), files), (replace(FAST, n_folds=6), files),
+        (FAST, [files[0], {"name": "b.csv", "sha256": "23"}]))}
+    assert len(others) == 5 and name not in others
+    assert name == pr.calibration_id(replace(FAST, margin=0.4), files)  # the margin is a setting of the app, not of the model
+
+
+def test_only_what_the_client_app_describes_can_be_published():
+    assert pr.publishable(pr.PlanConfig()) == [] and pr.publishable(FAST) == []
+    assert pr.publishable(replace(FAST, model=replace(FAST.model, groups=("level", "season")))) == []  # the app reads the groups from the results
+    assert pr.publishable(replace(FAST, model=replace(FAST.model, learner="glm_poisson"))) == ["learner"]
+    assert pr.publishable(replace(FAST, model=replace(FAST.model, learner="boosting_squared"), members=("model",))) == ["learner", "line"]
+    assert pr.publishable(replace(FAST, members=("copy", "season"))) == ["line"]
+
+
+def test_results_say_which_calibration_they_are(plan):
+    res = plan["results"]
+    cal = res["meta"]["calibration"]
+    assert cal == {"id": pr.calibration_id(FAST, res["data"]["files"]), "code": pr.settings_code(FAST), "blocked": []}
+    assert res["meta"]["config"]["members"] == list(ys.MEMBERS) == res["model"]["shape"]["members"]
+    assert res["meta"]["config"]["model"]["learner"] == "boosting_poisson" == res["model"]["spec"]["learner"]
+    assert res["model"]["groups_available"] == res["model"]["feature_groups"] and list(res["model"]["importance"]) == list(ym.GROUPS)
+    assert (plan["dir"] / "cache" / res["meta"]["forecasts"]).is_file()
+    from magazyn import __version__
+
+    assert res["meta"]["version"] == __version__
+
+
+@pytest.mark.parametrize("members", [("model",), ("copy", "season"), ("model", "season")])
+def test_plan_line_is_the_mean_of_the_chosen_forecasts(parts, members):
+    """The same cached forecasts with another make-up of the line: totals of a department stay, its weeks change."""
+    prep, fc = parts["prep"], parts["fc"]
+    cfg = replace(FAST, members=members)
+    sh, full = pr.shape(prep, fc, cfg), parts["sh"]
+    lines = sh["lines"]
+    T = prep.panel.n_weeks
+    in_plan = np.isfinite(fc["future"][:, 0])
+    for j in range(len(prep.dept_names)):
+        m = in_plan & (prep.fb.dept == j)
+        if not m.any():
+            continue
+        for name in ("model", "copy", "season"):  # the three forecasts themselves do not depend on the choice
+            assert np.allclose(lines[name][j], full["lines"][name][j])
+        expected = np.mean([lines[name][j] for name in members], axis=0)
+        assert np.allclose(lines["plan"][j], expected) and lines["members"][j] == len(members)
+        assert np.allclose(sh["future"][m].sum(axis=0), expected)
+        assert sh["future"][m].sum() == pytest.approx(fc["future"][m].sum())  # the yearly total is the model's
+    assert not np.allclose(sh["future"][in_plan], full["future"][in_plan])
+    complete = 0
+    for k, o in enumerate(sh["origins"]):  # the tests are shaped by the same rule
+        tested = np.isfinite(fc["test"][k][:, 0])
+        fold = sh["fold_lines"][k]
+        assert np.allclose(sh["test"][k][tested].sum(axis=0), fold["plan"].sum(axis=0))
+        for j in np.flatnonzero(fold["members"] == len(members)):  # a department that has every chosen forecast
+            assert np.allclose(fold["plan"][j], np.mean([fold[name][j] for name in members], axis=0))
+            complete += 1
+        # the oldest test has no season line yet: a department then averages the chosen forecasts it has, or keeps the model's curve
+        assert (fold["members"] >= 1).all() and (fold["members"] <= len(members)).all()
+    assert complete >= len(prep.dept_names) * (len(sh["origins"]) - 1)
+    assert pr.shape_comparison(prep.fb.y, sh)["pair"] == pr.shape_comparison(prep.fb.y, full)["pair"]  # the reference lines stay what they were
+    assert T == prep.fb.T
+
+
+def test_a_department_without_any_chosen_forecast_keeps_the_models_curve():
+    model = np.full((4, H), 2.0)
+    last = np.tile(np.r_[np.full(26, 1.0), np.full(26, 3.0)], (4, 1))
+    in_plan, dept = np.ones(4, dtype=bool), np.array([0, 0, 1, 1])
+    comparable = np.array([True, True, False, False])  # the second department is young: nothing to copy
+    change, profile = np.ones((2, H)), np.full((2, H), np.nan)  # and no regression anywhere
+    out, lines = ys.shape_year(model, last, in_plan, comparable, dept, change, profile, members=("copy", "season"))
+    assert lines["members"].tolist() == [1, 1]
+    assert np.allclose(lines["plan"][0], lines["copy"][0]) and not np.allclose(lines["plan"][0], lines["model"][0])
+    assert np.allclose(lines["plan"][1], lines["model"][1]) and np.allclose(out[2:], model[2:])
+    with pytest.raises(ValueError):
+        ys.shape_year(model, last, in_plan, comparable, dept, change, profile, members=("model", "weather"))
+    with pytest.raises(ValueError):
+        ys.shape_year(model, last, in_plan, comparable, dept, change, profile, members=())

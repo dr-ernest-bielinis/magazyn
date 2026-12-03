@@ -11,6 +11,12 @@ Steps (each one a function below):
     assemble     the fit of the final model to the whole past, accuracy on training and
                  test data, the order plan, segments, money, everything the app shows
 
+A calibration is one choice of three things (PlanConfig): the algorithm, the groups of
+variables it may use, and the forecasts the weekly plan line is made of. settings_code
+writes the choice as one line of text, parse_settings reads it back, calibration_id
+names it together with the data, and publishable says whether the client app can
+describe it.
+
 Nothing here formats text for people; the app does that. Per-product numbers
 are published rounded, and every total is built from the published values, so
 the app, which adds up the same arrays, arrives at the same figures.
@@ -29,8 +35,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import sklearn
+from sklearn.linear_model import PoissonRegressor
 
-from . import events, orderplan as op, segments, yearmodel as ym, yearshape as ys
+from . import __version__, events, orderplan as op, segments, yearmodel as ym, yearshape as ys
 from .climate import LATITUDE_CA
 from .data import CALENDAR_FILE, _open, file_fingerprints, load_m5
 
@@ -39,16 +46,7 @@ QUARTER = 13  # weeks; accuracy is also reported by quarter of the horizon
 UNIT_DECIMALS = 4  # precision of the expected units gained / stock avoided that are published per product
 PATTERN_CODE = {name: code for code, name in enumerate(segments.PATTERNS)}  # smooth 0, erratic 1, intermittent 2, lumpy 3
 NO_PATTERN = len(segments.PATTERNS)  # no sale in the window
-FEATURE_GROUPS = {
-    "level": ["log_level", "r4", "r13", "r26", "last1", "last2", "growth", "growth13", "r13_last_year",
-              "zero_share", "cv", "age", "weeks_since_sale", "dept_growth", "store_growth"],
-    "assortment": ["log_price", "price_vs_dept", "dept", "cat"],
-    "season": ["same_week_", "two_years_5", "dept_same_week_", "dept_two_years_5", "store_same_week_5",
-               "anchor_rel_", "day_of_year", "sin", "cos", "month", "horizon"],
-    "climate": ["day_length", "radiation", "day_length_change"],
-    "events": ["ev_", "n_sporting", "n_cultural", "n_national", "n_religious", "rel_", "closed_days"],
-    "calendar": ["snap_days", "anchor_snap_days", "day_of_month"],
-}
+FEATURE_GROUPS = ym.GROUPS  # the variables of the model in groups (kept under the old name)
 
 
 @dataclass(frozen=True)
@@ -65,9 +63,73 @@ class PlanConfig:
     ridge: float = ys.RIDGE  # shrinkage of the event effects in the calendar regression
     history_step: int = 4  # weeks per point of the product history carried into the app
     model: ym.ModelConfig = field(default_factory=ym.ModelConfig)
+    members: tuple[str, ...] = ys.MEMBERS  # the forecasts the weekly plan line is the mean of
+
+    def __post_init__(self):
+        chosen = tuple(self.members)
+        unknown = [name for name in chosen if name not in ys.MEMBERS]
+        if unknown or not chosen or len(set(chosen)) != len(chosen):
+            raise ValueError(f"members must be a non-empty selection of {', '.join(ys.MEMBERS)} without repeats; got {list(chosen)}")
+        object.__setattr__(self, "members", tuple(name for name in ys.MEMBERS if name in chosen))  # one order for one selection
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# --------------------------------------------------------------------------- calibrations
+SETTINGS = ("learner", "groups", "line")  # the three choices of a calibration, in the order they are written
+
+
+def settings_code(cfg: PlanConfig) -> str:
+    """The choices of a calibration as one line of text, e.g. learner=glm_poisson;groups=level,season;line=model,copy."""
+    return f"learner={cfg.model.learner};groups={','.join(cfg.model.groups)};line={','.join(cfg.members)}"
+
+
+def parse_settings(text: str, base: PlanConfig | None = None) -> PlanConfig:
+    """The configuration a line of settings_code stands for; a part that is left out keeps the value of `base`.
+
+    Strict on purpose: the line comes from a text field of a workflow, so anything it does not know is an error.
+    """
+    base = base or PlanConfig()
+    chosen: dict[str, str] = {}
+    for part in filter(None, (piece.strip() for piece in text.strip().split(";"))):
+        key, sep, value = part.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or key not in SETTINGS or key in chosen or not value:
+            raise ValueError(f"cannot read {part!r}: expected each of {', '.join(SETTINGS)} at most once, as name=value")
+        chosen[key] = value
+
+    def names(value: str) -> tuple[str, ...]:
+        return tuple(name.strip() for name in value.split(","))
+
+    model = base.model
+    if "learner" in chosen or "groups" in chosen:
+        model = ym.ModelConfig(**{**asdict(base.model), "learner": chosen.get("learner", base.model.learner),
+                                  "groups": names(chosen["groups"]) if "groups" in chosen else base.model.groups})
+    members = names(chosen["line"]) if "line" in chosen else base.members
+    return PlanConfig(**{**{f: getattr(base, f) for f in base.__dataclass_fields__}, "model": model, "members": members})
+
+
+def calibration_id(cfg: PlanConfig, files: list[dict]) -> str:
+    """A short name for one calibration: its settings, the tests it was measured on and the data files."""
+    h = hashlib.sha1()
+    h.update(json.dumps([settings_code(cfg), cfg.n_folds, cfg.fold_step, sorted(f["sha256"] for f in files)]).encode())
+    return h.hexdigest()[:10]
+
+
+def publishable(cfg: PlanConfig) -> list[str]:
+    """Why the client app cannot take this calibration as its input; an empty list when it can.
+
+    The client app explains its model in words and equations. They are written for boosted trees with a
+    Poisson loss and for a plan line made of all three forecasts; the groups of variables it reads from
+    the results. A calibration it cannot describe truthfully can be measured and compared, not published.
+    """
+    blocked = []
+    if cfg.model.learner != ym.LEARNERS[0]:
+        blocked.append("learner")
+    if tuple(cfg.members) != tuple(ys.MEMBERS):
+        blocked.append("line")
+    return blocked
 
 
 @dataclass
@@ -116,7 +178,7 @@ def _cache_key(prep: Prepared, cfg: PlanConfig) -> str:
     h.update(np.ascontiguousarray(prep.panel.units).tobytes())
     h.update(np.nan_to_num(prep.panel.price, nan=-1.0).tobytes())
     h.update(prep.drivers.X.tobytes())
-    h.update(json.dumps([asdict(cfg.model), cfg.n_folds, cfg.fold_step, ym.MIN_HISTORY, prep.fb.names]).encode())
+    h.update(json.dumps([ym.cache_identity(cfg.model), cfg.n_folds, cfg.fold_step, ym.MIN_HISTORY, prep.fb.names]).encode())
     return h.hexdigest()[:16]
 
 
@@ -233,21 +295,7 @@ def guard(prep: Prepared, fc: dict, cfg: PlanConfig) -> tuple[dict, dict]:
     return out, info
 
 
-def _group_columns(names: list[str]) -> dict[str, list[int]]:
-    cols: dict[str, list[int]] = {g: [] for g in FEATURE_GROUPS}
-    for j, name in enumerate(names):
-        hits = [g for g, keys in FEATURE_GROUPS.items()
-                if any(name == k or (k.endswith("_") and name.startswith(k)) or (k in ("sin", "cos") and name[:3] == k)
-                       for k in keys)]
-        # the anchor_* names are more specific than rel_ / snap_days and win
-        if name.startswith("anchor_rel_"):
-            hits = ["season"]
-        elif name == "anchor_snap_days":
-            hits = ["calendar"]
-        if len(hits) != 1:
-            raise ValueError(f"feature {name!r} belongs to {hits}")
-        cols[hits[0]].append(j)
-    return cols
+_group_columns = ym.group_columns
 
 
 def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -> dict[str, list[float]]:
@@ -257,7 +305,8 @@ def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -
     after it; a group is scrambled by shuffling its columns together across
     rows. Two relative rises are returned per group: of the product-week error
     sum|error| / sum(actual), and of the MAPE of the weekly store totals.
-    0 means the model does not use the group.
+    0 means the model does not use the group. A group the model was not given
+    is not listed.
     """
     X, level, target, _, horizon = fb.block(origin, np.arange(1, H + 1))
     ok = np.isfinite(target)
@@ -265,7 +314,7 @@ def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -
     store_actual = np.bincount(horizon - 1, weights=actual, minlength=H)
 
     def errors(features: np.ndarray) -> tuple[float | None, float | None]:
-        pred = model.predict(features) * level
+        pred = ym.raw_predict(model, features) * level
         store = np.bincount(horizon - 1, weights=pred, minlength=H)
         return wape(actual, pred), mape(store_actual, store)
 
@@ -275,7 +324,10 @@ def group_importance(model, fb: ym.FeatureBuilder, origin: int, seed: int = 7) -
     base = errors(X)
     rng = np.random.default_rng(seed)
     out = {}
-    for group, cols in _group_columns(fb.names).items():
+    used = getattr(model, "columns_", None)
+    for group, cols in ym.group_columns(fb.names).items():
+        if used is not None and not set(cols) & set(used):
+            continue
         Xp = X.copy()
         Xp[:, cols] = X[rng.permutation(len(X))][:, cols]
         err = errors(Xp)
@@ -326,6 +378,8 @@ def yearly(weekly: np.ndarray) -> np.ndarray:
 def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
     """The model's forecasts joined with last year's weeks on the new calendar and with the season line (yearshape).
 
+    The plan line is the mean of the forecasts chosen in `cfg.members`: all three unless a calibration says otherwise.
+
     Done the same way everywhere: for every test fold (calendar effects from
     the weeks before the fold's origin only), for the final model's forecasts
     from the same origins and from the earlier ones (training: years the model
@@ -350,8 +404,8 @@ def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
         in_plan = np.isfinite(fc["test"][k][:, 0])
         comparable = in_plan & (fb.first <= o - H)
         last = y[:, o - H : o]
-        test[k], lines = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, change, profile)
-        train[k], _ = ys.shape_year(fc["train"][k], last, in_plan, comparable, fb.dept, change, profile)
+        test[k], lines = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, change, profile, cfg.members)
+        train[k], _ = ys.shape_year(fc["train"][k], last, in_plan, comparable, fb.dept, change, profile, cfg.members)
         _, plain = ys.shape_year(fc["test"][k], last, in_plan, comparable, fb.dept, np.ones_like(change), profile)
         lines["copy_plain"] = plain["copy"]  # last year's weeks without the calendar change, for the comparison
         _, known, _ = ys.department_changes(y, fb.dept, n_dept, o, design, cfg.ridge, upto=T)
@@ -366,11 +420,11 @@ def shape(prep: Prepared, fc: dict, cfg: PlanConfig) -> dict:
         in_plan = np.isfinite(fc["train_early"][k][:, 0])
         comparable = in_plan & (fb.first <= o - H)  # nobody when the origin has less than a year behind it
         last = y[:, o - H : o] if o >= H else np.zeros((fb.n, H))
-        train_early[k], _ = ys.shape_year(fc["train_early"][k], last, in_plan, comparable, fb.dept, change, profile)
+        train_early[k], _ = ys.shape_year(fc["train_early"][k], last, in_plan, comparable, fb.dept, change, profile, cfg.members)
     change, profile, betas = ys.department_changes(y, fb.dept, n_dept, T, design, cfg.ridge)
     in_plan = np.isfinite(fc["future"][:, 0])
     comparable = in_plan & (fb.first <= T - H)
-    future, lines = ys.shape_year(fc["future"], y[:, T - H :], in_plan, comparable, fb.dept, change, profile)
+    future, lines = ys.shape_year(fc["future"], y[:, T - H :], in_plan, comparable, fb.dept, change, profile, cfg.members)
     return {
         "origins": origins, "test": test, "train": train, "future": future,
         "early_origins": early, "train_early": train_early,
@@ -626,15 +680,25 @@ def training_facts(fb: ym.FeatureBuilder, cfg: ym.ModelConfig, rows_final: int) 
 
 def model_spec(fb: ym.FeatureBuilder, cfg: ym.ModelConfig) -> dict:
     """The estimator as it is built for a fit, read back from scikit-learn itself."""
-    model = ym.estimator(cfg, fb.categorical)
+    use = ym.used_columns(fb.names, cfg)
+    cat_columns = [j for j in fb.categorical if use is None or j in use]
+    categorical = [fb.names[j] for j in cat_columns]
+    model = ym.estimator(cfg, cat_columns if use is None else [use.index(j) for j in cat_columns])
     params = model.get_params()
-    return {
-        "library": "scikit-learn", "version": sklearn.__version__, "estimator": type(model).__name__,
-        "loss": params["loss"], "link": "log",  # the Poisson loss of scikit-learn works on the log scale
+    spec = {"learner": cfg.learner, "library": "scikit-learn", "version": sklearn.__version__, "categorical": categorical}
+    if cfg.learner == "glm_poisson":
+        inner = PoissonRegressor(alpha=params["alpha"], solver=params["solver"], max_iter=params["max_iter"]).get_params()
+        return spec | {
+            "estimator": PoissonRegressor.__name__, "loss": "poisson", "link": "log",
+            "alpha": inner["alpha"], "solver": inner["solver"], "max_iter": inner["max_iter"], "tail": params["tail"],
+        }
+    return spec | {
+        "estimator": type(model).__name__,
+        "loss": params["loss"], "link": "log" if params["loss"] == "poisson" else "identity",  # the Poisson loss of scikit-learn works on the log scale
         "trees": params["max_iter"], "learning_rate": params["learning_rate"], "max_leaf_nodes": params["max_leaf_nodes"],
         "min_samples_leaf": params["min_samples_leaf"], "l2_regularization": params["l2_regularization"],
         "max_bins": params["max_bins"], "max_depth": params["max_depth"], "early_stopping": bool(params["early_stopping"]),
-        "categorical": [fb.names[j] for j in fb.categorical], "seed": params["random_state"],
+        "seed": params["random_state"],
     }
 
 
@@ -932,12 +996,18 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
                       "store_week": float(v[1]) if np.isfinite(v[1]) else None}
                   for g, v in zip(fc["importance_groups"].tolist(), fc["importance_values"])}
     design = sh["design"]
+    use = ym.used_columns(fb.names, cfg.model)
+    names = fb.names if use is None else [fb.names[j] for j in use]
+    groups = {g: len(cols) for g, cols in ym.group_columns(fb.names).items() if g in cfg.model.groups}
 
     return {
         "meta": {
             "generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "version": __version__,
             "store": cfg.store, "state": panel.meta["state_id"].iloc[0],
             "config": cfg.to_dict(),
+            # which calibration these results are: its name, its settings, and what keeps it out of the client app (nothing: [])
+            "calibration": {"id": calibration_id(cfg, prep.files), "code": settings_code(cfg), "blocked": publishable(cfg)},
             "software": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__,
                          "scikit_learn": sklearn.__version__},
         },
@@ -967,8 +1037,9 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
             "n_quantiles": int(spread.quantiles.shape[1]),
         },
         "model": {
-            "features": len(fb.names), "feature_names": fb.names,
-            "feature_groups": {g: len(cols) for g, cols in _group_columns(fb.names).items()},
+            "features": len(names), "feature_names": names, "feature_groups": groups,
+            # every group the model could be given, with its number of variables (a calibration may use fewer)
+            "groups_available": {g: len(cols) for g, cols in ym.group_columns(fb.names).items()},
             "importance": importance,
             "rows_final": int(fc["rows_final"]), "rows_folds": [int(v) for v in fc["rows_folds"]],
             "min_history": ym.MIN_HISTORY,
@@ -983,7 +1054,7 @@ def assemble(prep: Prepared, fc: dict, sh: dict, cfg: PlanConfig, guard_info: di
                        "n": int(np.isfinite(sh["test"][k][:, 0]).sum())} for k, o in enumerate(sh["origins"])],
             "products": product_accuracy(y, sh, fb.first, fc["fitted"], weeks["week_start"].tolist()),
             "shape": {
-                "members": list(ys.MEMBERS), "members_used": [int(v) for v in sh["lines"]["members"]],
+                "members": list(cfg.members), "members_used": [int(v) for v in sh["lines"]["members"]],
                 "ridge": cfg.ridge, "fourier": ys.FOURIER, "leads": list(ys.LEADS),
                 "columns": len(design.names), "calendar_columns": int(design.calendar.sum()),
                 "min_weeks": ys.MIN_WEEKS, "comparison": shape_comparison(y, sh),
@@ -1028,7 +1099,9 @@ def write_tables(results: dict, out_dir: Path) -> None:
     monthly[planned].to_csv(out_dir / "plan_months.csv", index=False)
 
 
-def run_plan(m5_path: str | Path, out_dir: str | Path, cfg: PlanConfig | None = None, log=print) -> Path:
+def run_plan(m5_path: str | Path, out_dir: str | Path, cfg: PlanConfig | None = None, log=print,
+             cache_dir: str | Path | None = None) -> Path:
+    """Compute the plan and write plan.json with its tables into `out_dir`; forecasts are cached in `cache_dir` (default: out_dir/cache)."""
     cfg = cfg or PlanConfig()
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1036,14 +1109,16 @@ def run_plan(m5_path: str | Path, out_dir: str | Path, cfg: PlanConfig | None = 
     log(f"Reading the M5 files, store {cfg.store}")
     prep = prepare(m5_path, cfg)
     log(f"  {prep.panel.n_series} products, {prep.panel.n_weeks} weeks, {len(prep.fb.names)} model variables")
+    log(f"Calibration {calibration_id(cfg, prep.files)}: {settings_code(cfg)}")
     log(f"Model: {cfg.n_folds} test folds and the final model")
-    fc, guard_info = guard(prep, forecasts(prep, cfg, out_dir / "cache", log), cfg)
+    fc, guard_info = guard(prep, forecasts(prep, cfg, Path(cache_dir) if cache_dir else out_dir / "cache", log), cfg)
     log(f"Bound on weekly forecasts ({cfg.forecast_cap:g} x the product's highest week so far): "
         f"{guard_info['plan']['weeks']} weeks of the plan, {guard_info['test']['weeks']} of {guard_info['test']['of_weeks']:,} tested weeks")
-    log("Weekly shape: the model's curve, last year's weeks on the new calendar and the season line, averaged")
+    log(f"Weekly shape: the plan line is the mean of {', '.join(cfg.members)}")
     sh = shape(prep, fc, cfg)
     log("Order plan, segments, accuracy and money")
     results = assemble(prep, fc, sh, cfg, guard_info)
+    results["meta"]["forecasts"] = f"plan_{_cache_key(prep, cfg)}.npz"  # the cached forecasts these results were made from
     results["meta"]["seconds"] = round(time.time() - t0, 1)
     path = out_dir / "plan.json"
     path.write_text(json.dumps(results, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")

@@ -135,3 +135,108 @@ def test_one_week_fitted_values(fb):
         assert (ok[:, t] == fb.eligible(t)).all()
     weekly_actual, weekly_fit = np.where(ok, fb.y, 0).sum(axis=0)[60:], np.where(ok, fitted, 0).sum(axis=0)[60:]
     assert np.corrcoef(weekly_actual, weekly_fit)[0, 1] > 0.8
+
+
+# ----------------------------------------------------------------------------- the choices of a calibration
+def test_default_choices_leave_the_cache_identity_as_it_was():
+    """Forecasts cached before the algorithm and the groups could be chosen must stay valid."""
+    identity = ym.cache_identity(ym.ModelConfig())
+    assert list(identity) == ["max_iter", "learning_rate", "max_leaf_nodes", "min_samples_leaf", "l2_regularization",
+                              "origin_step", "dense_horizons", "long_share", "first_origin", "seed"]
+    chosen = ym.cache_identity(ym.ModelConfig(learner="glm_poisson", groups=("season", "level")))
+    assert chosen["learner"] == "glm_poisson" and chosen["groups"] == ["level", "season"]
+    assert {k: v for k, v in chosen.items() if k not in ("learner", "groups")} == identity
+
+
+def test_choices_are_checked_and_put_in_one_order():
+    assert ym.ModelConfig().learner == ym.LEARNERS[0] and ym.ModelConfig().groups == tuple(ym.GROUPS)
+    assert ym.ModelConfig(groups=("events", "level")).groups == ("level", "events")
+    for bad in ({"learner": "lightgbm"}, {"groups": ()}, {"groups": ("level", "weather")}, {"groups": ("level", "level")}):
+        with pytest.raises(ValueError):
+            ym.ModelConfig(**bad)
+
+
+def test_every_variable_is_in_one_group(fb):
+    columns = ym.group_columns(fb.names)
+    assert set(columns) == set(ym.GROUPS)
+    assert sorted(j for cols in columns.values() for j in cols) == list(range(len(fb.names)))
+    assert ym.used_columns(fb.names, ym.ModelConfig()) is None
+    kept = ym.used_columns(fb.names, ym.ModelConfig(groups=("season", "calendar")))
+    assert kept == sorted(columns["season"] + columns["calendar"])
+
+
+@pytest.mark.parametrize("learner", ym.LEARNERS)
+def test_a_group_left_out_is_never_shown_to_the_learner(fb, learner):
+    cfg = ym.ModelConfig(max_iter=25, max_leaf_nodes=15, min_samples_leaf=20, long_share=0.5, learner=learner, groups=("level", "season"))
+    model = ym.fit(fb, T, cfg)
+    columns = ym.group_columns(fb.names)
+    assert model.columns_ == sorted(columns["level"] + columns["season"])
+    X, level, _, _, _ = fb.block(T, np.arange(1, 53))
+    scrambled = X.copy()
+    dropped = [j for g in ("assortment", "climate", "events", "calendar") for j in columns[g]]
+    scrambled[:, dropped] = np.random.default_rng(3).normal(size=(len(X), len(dropped))) * 1e6  # whatever stands there
+    assert np.array_equal(ym.raw_predict(model, X), ym.raw_predict(model, scrambled))
+    kept = scrambled.copy()
+    kept[:, columns["level"]] = X[::-1][:, columns["level"]]  # while a group it was given does matter
+    assert not np.array_equal(ym.raw_predict(model, X), ym.raw_predict(model, kept))
+
+
+def test_every_learner_trains_on_the_same_rows_and_never_forecasts_below_zero(fb):
+    rows_used, plans = [], {}
+    for learner in ym.LEARNERS:
+        model = ym.fit(fb, T, ym.ModelConfig(max_iter=25, max_leaf_nodes=15, min_samples_leaf=20, long_share=0.5, learner=learner))
+        rows, pred = ym.predict(model, fb, T)
+        assert pred.shape == (len(rows), 52) and np.isfinite(pred).all() and (pred >= 0).all(), learner
+        level = fb.level(T, rows)
+        assert np.corrcoef(pred.mean(axis=1), level)[0, 1] > 0.9, learner  # big sellers stay big sellers
+        rows_used.append(model.n_rows_)
+        plans[learner] = pred
+    assert len(set(rows_used)) == 1
+    assert not np.array_equal(plans["boosting_poisson"], plans["boosting_squared"])
+    assert not np.array_equal(plans["boosting_poisson"], plans["glm_poisson"])
+
+
+def test_poisson_regression_prepares_new_rows_with_what_it_learned_in_training():
+    rng = np.random.default_rng(5)
+    n = 4000
+    X = np.column_stack([rng.normal(10, 2, n), rng.exponential(1.0, n), rng.integers(0, 3, n).astype(float), rng.normal(0, 1, n)]).astype(np.float32)
+    X[rng.random(n) < 0.1, 1] = np.nan  # a variable with gaps
+    y = np.exp(0.1 * (X[:, 0] - 10) + 0.3 * (X[:, 2] == 1) + 0.2 * X[:, 3])
+    model = ym.PoissonGLM(categorical=[2]).fit(X, y, sample_weight=np.ones(n))
+    known = X[np.isfinite(X[:, 1]), 1]
+    assert model.numeric_ == [0, 1, 3] and model.flagged_ == [1] and [list(v) for v in model.levels_] == [[0.0, 1.0, 2.0]]
+    assert model.median_[1] == pytest.approx(np.quantile(known, 0.5)) and model.high_[1] == pytest.approx(np.quantile(known, 1 - ym.GLM_TAIL))
+    assert model.n_columns_ == 3 + 1 + 3 and model.n_iter_ >= 1
+    design = model._design(X, learn=False)
+    assert np.abs(design[:, :3].mean(axis=0)).max() < 1e-3 and np.abs(design[:, :3].std(axis=0) - 1).max() < 1e-3
+    assert set(np.unique(design[:, 3])) == {0.0, 1.0} and design[:, 3].sum() == np.isnan(X[:, 1]).sum()
+    assert (design[:, 4:].sum(axis=1) == 1).all()
+    # new rows: an extreme value is pulled in to the edge seen in training, a gap becomes the training median,
+    # and a level never seen in training gets no column of its own
+    new = np.array([[10.0, 1e9, 1.0, 0.0], [10.0, np.nan, 7.0, 0.0]], dtype=np.float32)
+    again = model._design(new, learn=False)
+    assert again[0, 1] == pytest.approx((model.high_[1] - model.mean_[1]) / model.spread_[1], rel=1e-5)
+    assert again[1, 1] == pytest.approx((model.median_[1] - model.mean_[1]) / model.spread_[1], rel=1e-5) and again[1, 3] == 1.0
+    assert again[1, 4:].sum() == 0 and again[0, 4:].tolist() == [0.0, 1.0, 0.0]
+    stats = (model.median_.copy(), model.low_.copy(), model.high_.copy(), model.mean_.copy(), model.spread_.copy())
+    model.predict(new)
+    for before, after in zip(stats, (model.median_, model.low_, model.high_, model.mean_, model.spread_)):
+        assert np.array_equal(before, after)  # forecasting teaches it nothing
+    truth = np.exp(0.3)
+    assert model.predict(np.array([[10.0, 1.0, 1.0, 0.0]], dtype=np.float32))[0] == pytest.approx(truth, rel=0.03)
+    assert model.predict(np.array([[10.0, 1.0, 0.0, 0.0]], dtype=np.float32))[0] == pytest.approx(1.0, rel=0.03)
+
+
+def test_poisson_regression_that_does_not_converge_is_an_error(monkeypatch):
+    import warnings
+
+    from sklearn.exceptions import ConvergenceWarning
+
+    def fit(self, X, y, sample_weight=None):
+        warnings.warn("did not converge", ConvergenceWarning)
+        return self
+
+    monkeypatch.setattr(ym.PoissonRegressor, "fit", fit)
+    rng = np.random.default_rng(1)
+    with pytest.raises(ConvergenceWarning):
+        ym.PoissonGLM(categorical=[]).fit(rng.normal(size=(50, 2)).astype(np.float32), np.ones(50))

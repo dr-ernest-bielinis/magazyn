@@ -188,7 +188,8 @@ def department_changes(y: np.ndarray, dept: np.ndarray, n_dept: int, origin: int
 
 
 def shape_year(model: np.ndarray, last_year: np.ndarray, in_plan: np.ndarray, comparable: np.ndarray,
-               dept: np.ndarray, change: np.ndarray, profile: np.ndarray) -> tuple[np.ndarray, dict]:
+               dept: np.ndarray, change: np.ndarray, profile: np.ndarray,
+               members: tuple[str, ...] = MEMBERS) -> tuple[np.ndarray, dict]:
     """Weekly forecasts per product whose department totals follow the plan line.
 
     model       (n, 52) weekly forecasts of the model; rows outside `in_plan` are ignored
@@ -196,13 +197,18 @@ def shape_year(model: np.ndarray, last_year: np.ndarray, in_plan: np.ndarray, co
     comparable  products of the plan with a full year of history: only they are copied
     change      (n_dept, 52) calendar change per department
     profile     (n_dept, 52) season profile per department (shares of the year), NaN without a regression
+    members     the forecasts the plan line is made of (a selection of MEMBERS); all three by default
 
-    The plan line is the mean of the forecasts a department has: always the model's curve, the copy
+    The plan line is the mean of the chosen forecasts a department has: the model's curve, the copy
     when it has products with a full year behind them, the season line when it has a regression.
-    Returns the shaped forecasts (NaN outside the plan) and, per department, the lines: model, copy,
-    season, plan, and how many forecasts went into the plan line. A missing copy or season line is
-    shown as the model's curve.
+    A department that has none of the chosen ones keeps the model's curve. Returns the shaped
+    forecasts (NaN outside the plan) and, per department, the lines: model, copy, season, plan, and
+    how many forecasts went into the plan line. A missing copy or season line is shown as the
+    model's curve; all three lines are returned whatever the selection, so they can be compared.
     """
+    unknown = [name for name in members if name not in MEMBERS]
+    if unknown or not members:
+        raise ValueError(f"members must be a non-empty selection of {MEMBERS}; got {tuple(members)}")
     n_dept = change.shape[0]
     out = np.full(model.shape, np.nan)
     lines = {name: np.zeros((n_dept, HORIZON)) for name in ("model", "copy", "season", "plan")}
@@ -213,16 +219,15 @@ def shape_year(model: np.ndarray, last_year: np.ndarray, in_plan: np.ndarray, co
             continue
         mc, my = m & comparable, m & ~comparable
         g = model[m].sum(axis=0)
-        parts = [g]
+        has = {"model": g}
         copy, season = g.copy(), g.copy()
         if mc.any():
             moved = last_year[mc].sum(axis=0) * change[j]
             if moved.sum() > 0:
-                copy = moved * (model[mc].sum() / moved.sum()) + model[my].sum(axis=0)
-                parts.append(copy)
+                copy = has["copy"] = moved * (model[mc].sum() / moved.sum()) + model[my].sum(axis=0)
         if np.isfinite(profile[j]).all() and g.sum() > 0:
-            season = g.sum() * profile[j]
-            parts.append(season)
+            season = has["season"] = g.sum() * profile[j]
+        parts = [has[name] for name in MEMBERS if name in members and name in has] or [g]
         line = np.mean(parts, axis=0)
         factor = np.divide(line, g, out=np.ones(HORIZON), where=g > 0)
         out[m] = model[m] * factor
