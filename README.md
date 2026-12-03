@@ -313,8 +313,10 @@ a year. Bold: the calibration in use.
 
 | Variables (boosted trees, Poisson loss; line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
 |---|---:|---:|---:|---:|---:|---:|
+| without events: 49 variables | 88.0% | 86.9% | 28.1% | 46.2% | 75.1% | 95.1% |
 | without climate and events: 46 variables | 87.9% | 86.6% | 33.5% | 46.2% | 74.9% | 95.2% |
 | **all 6 groups: 90 variables** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
+| without climate: 87 variables | 87.7% | 86.8% | 31.3% | 45.2% | 74.8% | 95.1% |
 
 | Weekly line (the model in use) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
 |---|---:|---:|---:|---:|---:|---:|
@@ -344,12 +346,14 @@ What the records say:
   are far off (−50.1% and 4.3%): it misses the store's yearly total by
   4.8% on average, the trees by 2.2%, and the R² of the weeks, taken
   within a year, punishes an error of level at once.
-- **The variables.** Without the 3 climate variables and the 41 event variables
-  (46 variables instead of 90) the trees do as well: 87.9% and 86.6%
-  in the yearly quantity, 33.5% and 46.2% in the store's weeks. The
-  differences are far inside the spread between tests, so nothing was
-  switched; the leaner model is a calibration the client app can take, one
-  approval away.
+- **The variables.** Leaving out the 41 event variables, the 3 climate variables,
+  or both (49, 87 and 46 variables instead of 90) moves the R² of the yearly
+  quantity by no more than 0.2 points on either half of the tests: 88.0% and
+  86.9% without events, 87.7% and 86.8% without climate, 87.9% and 86.6% without
+  both, against 87.8% and 86.7% with everything. Recurring events are already
+  visible in the sales of the same weeks a year earlier. The differences are
+  far inside the spread between tests, so nothing was switched; each leaner
+  model is a calibration the client app can take, one approval away.
 - **The weekly line.** The seven make-ups of the line give the numbers of
   `checks/alternatives.py` again, from a different code path: last year with
   the season line is highest on the tests of the choice (34.5%) and not on
@@ -387,10 +391,16 @@ that chance wins; a lead smaller than that spread is no ground for a change.
 
 A run with the default settings is a recalibration of the published model:
 on the same data it must reproduce the published numbers, and its summary
-states the largest difference; with nothing new to file it proposes nothing. When the data grow, the same run computes
-everything again from the new files. Proposals are merged one at a time: each
-carries its own build of the workbench page, so after one is merged a second
-one that was computed before it is run again.
+states the largest difference; with nothing new to file it proposes nothing.
+The first such run on GitHub's servers (3 December 2026) downloaded the
+archive, computed the nine models in 23 minutes, passed the 259 comparisons of
+the second implementation without a difference and reproduced the published
+R² values and the plan with a largest difference of 2.2e-16.
+
+When the data grow, the same run computes everything again from the new
+files. Proposals are merged one at a time: each carries its own build of the
+workbench page, so after one is merged a second one that was computed before
+it is run again.
 
 ### What can reach the client app
 
@@ -414,8 +424,9 @@ uv run magazyn workbench                                   # docs/pracownia.html
 uv run python checks/verify_workbench.py docs/pracownia.html results
 ```
 
-Boosted trees take about 12 minutes on two CPU cores, the regression 4; a
-change of the weekly line alone reuses the cached forecasts and takes seconds.
+On two CPU cores the regression takes about 4 minutes and the trees between
+11 minutes (46 variables) and 25 (all 90); a change of the weekly line alone
+reuses the cached forecasts and takes seconds.
 
 ## Stress test: the training sample and the bound
 

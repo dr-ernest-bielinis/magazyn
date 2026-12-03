@@ -262,7 +262,7 @@ const modelFacts = () => facts([
 
 /* What the final model learned from. */
 const trainingText = () => [
-  para(L(`<b>Model, z którego pochodzi plan, uczył się na całej przeszłości:</b> na wszystkich ${nWeeks(TRAIN.weeks)} sprzedaży, od ${PERIOD.dataStart()} do ${PERIOD.dataEnd()}. Żaden tydzień nie został odłożony na bok. Inaczej jest tylko w testach: tam osobny model celowo nie zna roku, który przewiduje.`,
+  para(L(`<b>Model, z którego pochodzi plan, uczył się na całej przeszłości:</b> na wszystkich ${F.int(TRAIN.weeks)}${NB}tygodniach sprzedaży, od ${PERIOD.dataStart()} do ${PERIOD.dataEnd()}. Żaden tydzień nie został odłożony na bok. Inaczej jest tylko w testach: tam osobny model celowo nie zna roku, który przewiduje.`,
     `<b>The model the plan comes from learned from the whole past:</b> all ${nWeeks(TRAIN.weeks)} of sales, from ${PERIOD.dataStart()} to ${PERIOD.dataEnd()}. No week was set aside. Only the tests differ: there a separate model is deliberately kept from the year it predicts.`)),
   para(L(`Przykład uczący to produkt, tydzień startu i liczba tygodni naprzód (od 1 do ${H}). Pierwsze ${TRAIN.first_origin} tygodni to historia, od której model zaczyna. Od ${TRAIN.first_origin + 1}. tygodnia każdy tydzień sprzedaży każdego produktu jest przykładem „tydzień naprzód”: ${F.int(TRAIN.rows_near)} przykładów, wszystkie możliwe.`,
     `A training example is a product, a start week and a number of weeks ahead (1 to ${H}). The first ${TRAIN.first_origin} weeks are the history the model starts from. From week ${TRAIN.first_origin + 1} on, every week of sales of every product is a “one week ahead” example: ${F.int(TRAIN.rows_near)} examples, all there are.`)),

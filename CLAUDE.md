@@ -26,7 +26,7 @@ uv run python checks/verify_plan.py <M5 folder or zip> results          # second
 uv run python checks/verify_app.py docs/index.html results/plan.json    # the app in a real browser
 uv run python checks/sample_size.py <M5 folder or zip> results          # stress test of the model, about 15 minutes
 uv run python checks/alternatives.py <M5 folder or zip> results         # what else was tried on the tests of the choice, a minute
-uv run magazyn calibrate --set "learner=...;groups=...;line=..."        # one calibration -> results/_candidate with its record (boosted trees about 12 minutes, the regression 4)
+uv run magazyn calibrate --set "learner=...;groups=...;line=..."        # one calibration -> results/_candidate with its record (boosted trees 11 to 25 minutes, the regression 4)
 uv run python checks/verify_plan.py <M5> results/_candidate --cache results/cache --record results/_candidate/record.json   # reproduce it and stamp the record
 uv run magazyn compare                                                  # the candidate next to the calibration in use (the text of a proposal)
 uv run magazyn keep                                                     # file the stamped record in results/calibrations (measured only), or
