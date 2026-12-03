@@ -17,8 +17,8 @@
   "copy",
   "season"
  ],
- "generated": "2026-12-03 13:02",
- "version": "0.7.0",
+ "generated": "2026-12-03 18:04",
+ "version": "0.8.0",
  "software": {
   "python": "3.13.18",
   "numpy": "2.5.5",
@@ -87,7 +87,8 @@
    "season": 24,
    "climate": 3,
    "events": 41,
-   "calendar": 3
+   "calendar": 3,
+   "macro": 4
   },
   "importance": {
    "level": {
@@ -115,6 +116,7 @@
     "store_week": 0.0529054778885889
    }
   },
+  "macro": null,
   "rows": 2347795,
   "rows_possible": 28337004,
   "guard": {
@@ -279,7 +281,7 @@
  },
  "checks": {
   "verify_plan": {
-   "comparisons": 259,
+   "comparisons": 261,
    "differences": 0
   }
  }

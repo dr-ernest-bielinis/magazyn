@@ -1,0 +1,2 @@
+# the macro-economic series are kept as the bytes FRED served: their checksums are checked, so no line-ending conversion
+src/magazyn/assets/macro/*.csv -text

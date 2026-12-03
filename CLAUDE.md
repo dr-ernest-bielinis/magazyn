@@ -7,10 +7,12 @@ year week by week, product segments, the model on the whole past, the
 back-test, the model's equations and every measure explained. Every number has an
 "i" (what it means for the client, with the products behind it) and a "?" (how
 it was computed, with sources). A second page, the workbench
-(`docs/pracownia.html`), is for the person who calibrates the model: the
-calibration that feeds the client app, every measured approach next to it
-(algorithm, groups of variables, make-up of the weekly line), and the settings
-of a new run, which is started on GitHub and takes effect after approval. The
+(`docs/pracownia.html`), is the tool of the person who calibrates the model: the
+calibration in production, the registry of every measured calibration next to it
+(algorithm, groups of variables, make-up of the weekly line), the configuration
+of a new run, which is started on GitHub and takes effect after approval, and
+the methodology. One of the groups of variables is macro-economic: three series
+of U.S. agencies, read as they had been published before the day of each plan. The
 repository also holds the technical analysis that came first (rolling-origin
 model comparison, safety stocks, service-level solver, retraining study,
 stock-outs).
@@ -33,6 +35,7 @@ uv run magazyn keep                                                     # file t
 uv run magazyn promote                                                  # the verified candidate becomes the client app's input
 uv run magazyn workbench                                                # docs/pracownia.html from the stamped records
 uv run python checks/verify_workbench.py docs/pracownia.html results    # the workbench in a real browser
+uv run python checks/fetch_macro.py --check                             # the macro-economic files against FRED (needs the network; also the "macro series" workflow)
 uv run magazyn run | study | stockouts | report                         # the technical analysis -> docs/analiza.html
 ```
 
@@ -126,7 +129,8 @@ Read `TESTING.md` first; these are the points that are easiest to break.
 
 - A calibration is three choices: the algorithm (`ModelConfig.learner`, one of
   `yearmodel.LEARNERS`), the groups of variables it may use
-  (`ModelConfig.groups`, from `yearmodel.GROUPS`) and the forecasts the weekly
+  (`ModelConfig.groups`, from `yearmodel.GROUPS`: the six base groups and
+  `macro`) and the forecasts the weekly
   line is the mean of (`PlanConfig.members`). `planrun.settings_code` writes
   them as one line, `parse_settings` reads it back and refuses anything else.
   The defaults are the published plan.
@@ -147,7 +151,8 @@ Read `TESTING.md` first; these are the points that are easiest to break.
   `results/plan.json`: `keep` leaves it alone, only `promote` replaces it.
 - Only a calibration the client app can describe may become its input
   (`planrun.publishable`): today boosted trees with a Poisson loss and the line
-  of all three forecasts, with any groups of variables. Before another
+  of all three forecasts, with any groups of variables it has words for
+  (`planrun.CLIENT_GROUPS`: all seven). Before another
   algorithm or line is allowed there, the client app needs its own words and
   equations for it (`EQS`, the model card, every sentence that says "three
   forecasts"), with tests. What the client app says about variables is built
@@ -164,19 +169,64 @@ Read `TESTING.md` first; these are the points that are easiest to break.
   both (`tests/test_workbench.py`); a new source is checked against the
   publisher's page first.
 
+## Rules of the macro-economic group
+
+- The series are files of the package (`src/magazyn/assets/macro`): the bytes
+  FRED served, with `sources.json` holding their checksums and the day they
+  were read. Never edit them by hand; read them again with
+  `checks/fetch_macro.py --write`. `macro.load_series` refuses a file that does
+  not match its checksum.
+- A value enters a forecast only after it has been published: a month's value
+  from the first day of the second month after it (`macro.LAG_MONTHS`). Do not
+  shorten the lag without the release calendars of all three series. The
+  series are the ones that are not seasonally adjusted, on purpose.
+- The variables are changes, never levels, and their definitions were fixed
+  before any test was run. Do not tune a window or a lag on the tests.
+- The macro columns exist only for a calibration that chooses the group
+  (`planrun.prepare`); the default of a calibration is `yearmodel.BASE_GROUPS`.
+  Keep it that way: the cache key of the published model and the name of every
+  earlier calibration depend on it (`tests/test_macro.py`,
+  `tests/test_planrun.py`).
+- The files of the series are part of the name of a calibration that reads
+  them (`planrun.calibration_id`) and of its cache key (the table of values).
+- What a calibration read is published (`model.macro`: sources, checksums, the
+  values of every plan day, the range in training) and computed again by
+  `checks/verify_plan.py`. The workbench and the client app say about the
+  series only what is in that block or in `sources.json`.
+- The importance of the group is measured with the values of earlier plan days
+  (`planrun.group_importance`): within one plan its columns are constant.
+- The client app has words for the group (`economyText`, `variablesText`,
+  `SOURCE_APPLIES` and the sources `unrate`, `cpi`, `gas` in `app.views.js`);
+  they appear only when the results hold the group.
+
+## The language of the workbench
+
+- The workbench is a tool for a data scientist: the terms of the trade,
+  specifications and definitions, no sentence addressed to a person and no
+  explanation written for a beginner. The client app stays in plain words.
+- One thing has one name on the page (`M` in `workbench.js`): validation folds
+  (the tests of the choice), hold-out folds (the later tests), in-sample
+  (training), weekly profile (the weekly line), permutation importance,
+  production, experiment, deployable.
+- A statement of an outcome is still chosen by the numbers (`leaderText`), and
+  what is said about a group of predictors or a series must match
+  `yearmodel.GROUPS`, `macro.NAMES` and `sources.json` (`tests/test_workbench.py`).
+
 ## Layout
 
 ```
 src/magazyn/
   events.py      events by rule (validated against the M5 calendar), SNAP days, closures, weekly calendar
   climate.py     day length and extraterrestrial radiation (FAO-56), seasonal position
-  yearmodel.py   FeatureBuilder (rows per product, origin, horizon), GROUPS, LEARNERS, ModelConfig, cache_identity,
+  macro.py       the macro-economic series (assets/macro) and the publication rule: load_series, latest_usable,
+                 indicators, origin_table, sources
+  yearmodel.py   FeatureBuilder (rows per product, origin, horizon; macro columns when given), GROUPS, BASE_GROUPS, LEARNERS, ModelConfig, cache_identity,
                  PoissonGLM, training_set, estimator, fit, raw_predict, predict
   yearshape.py   calendar_design, fit_calendar (ridge), calendar_change, season_profile, department_changes,
                  shape_year (the mean of the forecasts a department has), residual_memory
   orderplan.py   plan_quantity, DemandSpread, expected_effect, realised_effect, money, month_table, allocate
   segments.py    abc_classes, adi_cv2, demand_pattern
-  planrun.py     PlanConfig, settings_code, parse_settings, calibration_id, publishable, prepare, forecasts (cached), guard,
+  planrun.py     PlanConfig, settings_code, parse_settings, calibration_id, publishable, CLIENT_GROUPS, prepare, forecasts (cached), guard, macro_block,
                  shape, shape_comparison (lines, choice, hindsight), fit_block, accuracy (year, month, week), training_facts,
                  model_spec, segments, fold_money, assemble, run_plan
   workbench.py   calibration_record, calibrate, comparison, keep, promote, workbench_data, render_workbench (-> docs/pracownia.html)
@@ -189,18 +239,22 @@ src/magazyn/
   templates/app.views.js   sources, the model in equations (EQS), the measures (GLOSSARY), "i" and "?" panels,
                            the six views, shell, routing, language
   templates/workbench.html markup of the workbench; its styles are those of app.html, taken at build time, plus its own
-  templates/workbench.js   the workbench: names of the choices, sources, the four views (selected now, approaches,
-                           new run, how it works), the settings of a run, shell, routing, language
+  templates/workbench.js   the workbench: names of the choices, what every group of predictors holds, the macro-economic
+                           series and predictors, sources, the four views (production model, experiments, new calibration,
+                           methodology), the configuration of a run, shell, routing, language
+  assets/macro/            UNRATENSA.csv, CPIAUCNS.csv, GASREGM.csv as FRED served them, and sources.json
   data.py        M5 files -> weekly panel (only full Walmart weeks)
   pipeline.py, forecast.py, metrics.py, inventory.py, optimize.py, bootstrap.py,
   study.py, stockouts.py, report.py, templates/dashboard.html   the technical analysis
   cli.py         magazyn plan | app | calibrate | compare | keep | promote | workbench | run | study | stockouts | report | check
 checks/          verify_plan.py, verify_app.py, verify_workbench.py, approaches.py (the README tables from the records),
-                 sample_size.py, alternatives.py, verify_headline.py
+                 fetch_macro.py (the macro-economic files against FRED, or read again), sample_size.py, alternatives.py,
+                 verify_headline.py
 .github/workflows/tests.yml         the test suite on every push, on Python 3.11, 3.12 and 3.13
 .github/workflows/recalibrate.yml   one recalibration, started by hand: data from Zenodo, the calibration, the checks, a proposal
+.github/workflows/macro.yml         the macro-economic files against FRED, started by hand
 results/calibrations/               the stamped records of the measured calibrations (results/_candidate is not kept)
-tests/           test_events, test_climate, test_yearmodel, test_yearshape, test_orderplan, test_segments (local);
+tests/           test_events, test_climate, test_macro, test_yearmodel, test_yearshape, test_orderplan, test_segments (local);
                  test_planrun, test_planapp, test_workbench (global); tests of the technical analysis
 ```
 

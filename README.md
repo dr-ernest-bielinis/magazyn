@@ -3,7 +3,7 @@
 [![tests](https://github.com/dr-ernest-bielinis/magazyn/actions/workflows/tests.yml/badge.svg)](https://github.com/dr-ernest-bielinis/magazyn/actions/workflows/tests.yml)
 
 **Open the app: <https://dr-ernest-bielinis.github.io/magazyn/>** (Polish and English, nothing to install).
-**The workbench of the model: <https://dr-ernest-bielinis.github.io/magazyn/pracownia.html>** (which model feeds the app, what else was measured, how to recalibrate it).
+**The model workbench: <https://dr-ernest-bielinis.github.io/magazyn/pracownia.html>** (the production calibration, the registry of experiments, a new calibration, the methodology).
 
 An order plan for the next 52 weeks of a Walmart store, product by product and
 week by week, with the answer a buyer asks for: what do I order differently
@@ -40,11 +40,14 @@ Every number has two doors. The **i** circle says what it means for the client
 and lists the products behind it. The **?** shows how it was computed, with
 the equations and the sources.
 
-A second page, the **workbench**, is for the person who calibrates the model:
-the calibration that feeds the app, every other approach measured on the same
-tests (three algorithms, the groups of variables, the make-up of the weekly
-line), and the settings of a new run. A run is started with one click on
-GitHub and replaces the app's input only after it has been approved. See
+A second page, the **workbench**, is the tool of the person who calibrates
+the model: the calibration in production, every other one measured on the same
+folds (three algorithms, seven groups of predictors, the make-up of the weekly
+line), the configuration of a new run, and the methodology. One of the groups
+is macro-economic: unemployment, consumer prices and the price of fuel, read
+from series of U.S. statistical agencies as they had been published before the
+day of each plan. A run is started with one click on GitHub and replaces the
+app's input only after it has been approved. See
 [The workbench](#the-workbench-choosing-the-model-and-recalibrating-it).
 
 Everything is free and open: Python, scikit-learn, SciPy. No paid service, no
@@ -275,7 +278,7 @@ yearly quantities is unchanged at 87.3%.
 
 ## The workbench: choosing the model and recalibrating it
 
-![The workbench: the approaches measured, the one in use marked](docs/img/workbench.png)
+![The workbench: the registry of experiments, the calibration in production marked](docs/img/workbench.png)
 
 The app shows one model. The workbench (`docs/pracownia.html`, Polish and
 English) is where that model is chosen. A *calibration* is three choices:
@@ -286,17 +289,28 @@ English) is where that model is chosen. A *calibration* is three choices:
   linear on the log scale and gives every variable one coefficient;
 - the **groups of variables** the algorithm may use: level and trend of the
   product, price and assortment, season, climate, holidays and events,
-  calendar;
+  calendar (the six of the published model, which need nothing but the sales
+  files), and a seventh, the macro-economic group
+  ([below](#macro-economic-predictors));
 - the **weekly line**: which of the three forecasts of the weeks it is the
   mean of.
 
 Every calibration learns from the same training rows and is tested on the
 same eight years. Its record (`results/calibrations/<id>.json`) is an extract
 of its results. It is stamped only after the second implementation has
-reproduced them, and only a stamped record is filed and shown. It has four views:
-the calibration in use, the table of approaches with the one in use marked, a
-form that writes the settings of a new run, and the path of a run with its
-rules.
+reproduced them, and only a stamped record is filed and shown. The page has
+four views: the production model, the registry of experiments with the one in
+production marked, the configuration of a new calibration, and the
+methodology (pipeline, evaluation protocol, definitions of the measures, the
+external data with their checksums, references).
+
+The workbench is written for a data scientist and uses the terms of the
+trade; this README and the client app keep their plain words. The same things
+under both names: the *tests of the choice* are the workbench's **validation
+folds**, the *later tests* its **hold-out folds**, *training* is
+**in-sample**, the *weekly line* is the **weekly profile**, the *rise of the
+error when a group is shuffled* is its **permutation importance**, and an
+approach that can feed the app is **deployable**.
 
 ### What has been measured
 
@@ -305,7 +319,7 @@ year: yearly quantity per product; R² of the weeks: the store's weeks within
 a year. Bold: the calibration in use.
 
 <!-- approaches:start -->
-| Algorithm (all variables, line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
+| Algorithm (the six base groups of variables, line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
 |---|---:|---:|---:|---:|---:|---:|
 | **boosted trees, Poisson loss** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
 | boosted trees, squared error | 87.5% | 87.8% | 15.0% | 57.6% | 75.2% | 94.8% |
@@ -313,9 +327,11 @@ a year. Bold: the calibration in use.
 
 | Variables (boosted trees, Poisson loss; line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
 |---|---:|---:|---:|---:|---:|---:|
+| all 6 base groups, with macro: 94 variables | 88.6% | 87.2% | 33.3% | 47.0% | 75.5% | 95.1% |
+| without climate and events, with macro: 50 variables | 88.1% | 87.3% | 27.6% | 40.2% | 75.4% | 95.2% |
 | without events: 49 variables | 88.0% | 86.9% | 28.1% | 46.2% | 75.1% | 95.1% |
 | without climate and events: 46 variables | 87.9% | 86.6% | 33.5% | 46.2% | 74.9% | 95.2% |
-| **all 6 groups: 90 variables** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
+| **all 6 base groups: 90 variables** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
 | without climate: 87 variables | 87.7% | 86.8% | 31.3% | 45.2% | 74.8% | 95.1% |
 
 | Weekly line (the model in use) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
@@ -327,6 +343,15 @@ a year. Bold: the calibration in use.
 | last year | 87.7% | 86.7% | 23.5% | 31.1% | 74.8% | 95.1% |
 | model + last year | 87.7% | 86.7% | 22.9% | 38.6% | 74.8% | 95.1% |
 | model | 87.7% | 86.7% | 12.2% | 39.3% | 74.7% | 95.1% |
+
+| Macro-economic group (the same model without and with it; line of three) | R² of the year, tests of the choice | later tests | R² of the weeks, tests of the choice | later tests | R² of the month, all tests | R² of the year, training |
+|---|---:|---:|---:|---:|---:|---:|
+| **boosted trees, Poisson loss; all 6 base groups: 90 variables** | 87.8% | 86.7% | 31.0% | 44.3% | 74.8% | 95.1% |
+| boosted trees, Poisson loss; all 6 base groups, with macro: 94 variables | 88.6% | 87.2% | 33.3% | 47.0% | 75.5% | 95.1% |
+| boosted trees, Poisson loss; without climate and events: 46 variables | 87.9% | 86.6% | 33.5% | 46.2% | 74.9% | 95.2% |
+| boosted trees, Poisson loss; without climate and events, with macro: 50 variables | 88.1% | 87.3% | 27.6% | 40.2% | 75.4% | 95.2% |
+| Poisson regression, ridge penalty; all 6 base groups: 90 variables | 86.6% | 86.9% | −50.1% | 4.3% | 74.3% | 87.0% |
+| Poisson regression, ridge penalty; all 6 base groups, with macro: 94 variables | 87.2% | 86.9% | 4.7% | −3.7% | 74.6% | 87.1% |
 <!-- approaches:end -->
 
 <!-- reading:start -->
@@ -367,6 +392,81 @@ R² of the model in use ranges between its own tests from 83.9% to 88.9%, the
 tests overlap, and every further comparison on the same years raises the odds
 that chance wins; a lead smaller than that spread is no ground for a change.
 
+### Macro-economic predictors
+
+The seventh group gives the model what was known about the economy on the day
+a plan is drawn. Three monthly series, read from FRED (Federal Reserve Bank of
+St. Louis) on 3 December 2026 and kept in the package as the exact files FRED
+served (`src/magazyn/assets/macro`, with their SHA-256 in `sources.json`; a
+file that does not match its checksum is refused):
+
+| Series | Content | Publisher, release |
+|---|---|---|
+| [`UNRATENSA`](https://fred.stlouisfed.org/series/UNRATENSA) | unemployment rate, percent | U.S. Bureau of Labor Statistics, Employment Situation |
+| [`CPIAUCNS`](https://fred.stlouisfed.org/series/CPIAUCNS) | consumer price index for all urban consumers, all items | U.S. Bureau of Labor Statistics, Consumer Price Index |
+| [`GASREGM`](https://fred.stlouisfed.org/series/GASREGM) | retail price of regular gasoline, dollars per gallon, end of month | U.S. Energy Information Administration, Gasoline and Diesel Fuel Update |
+
+All three are the series that are not seasonally adjusted. Four variables are
+made of them, each a change, so that none is a level that drifts with time:
+
+| Variable | Definition (L: the last month published by the day of the plan) |
+|---|---|
+| `macro_unemployment_yoy` | mean rate of the three months to L minus the same three months a year earlier |
+| `macro_inflation_yoy` | price index of L over the index twelve months earlier, minus 1 |
+| `macro_fuel_yoy` | log of the fuel price of L over the price twelve months earlier |
+| `macro_fuel_quarter` | log of the mean price of the three months to L over the mean of the three before them |
+
+**No look-ahead.** A value enters a forecast only after it has been
+published. One rule for the three series, on the safe side of their release
+calendars: the value of a month is used from the first day of the second
+month after it (January's from 1 March). The published plan is drawn on
+21 May 2016, so the last month it could read is March 2016. The rule holds
+for every origin of the training rows, for every test and for the plan. The
+variables describe the day of the plan: all products and all 52 weeks of one
+plan share the same four values.
+
+How this is kept honest:
+
+- `tests/test_macro.py`: the rule on four dates by hand; the values of
+  21 May 2016 from the figures of the files; whatever the later months hold,
+  the variables of a day do not move, and the last usable month does move
+  them; the training rows and the forecasts of a test stay the same when the
+  macro values of later plans are replaced; a model that does not choose the
+  group is the model without it, forecast for forecast; the cache key of the
+  published model and the name of every earlier calibration are unchanged.
+- `checks/verify_plan.py` computes the four variables again from the files
+  with pandas, for the day of the plan and of every test, with the checksums
+  and the last published month, and compares them with what the results
+  publish: 34 comparisons more for a calibration that reads the series.
+- The results (`model.macro`) and the record carry the sources with their
+  checksums, the values of every plan day and the range of each variable the
+  final model learned from; the workbench shows them, and the client app
+  names them when its input uses the group.
+- Shuffling the group between the rows of one plan would change nothing, its
+  values being the same in every row. Its importance is measured by giving
+  each row the values of an earlier plan day, picked at random.
+
+<!-- macro:start -->
+What was measured, on the same eight tests, each model without and with the group:
+
+- **Boosted trees, all base groups (90 and 94 variables).** R² of the yearly quantity: from 87.8% to 88.6% on the
+  tests of the choice, from 86.7% to 87.2% on the later tests. R² of the store's weeks: from 31.0% to 33.3%
+  and from 44.3% to 47.0%. Error of the store's yearly total: from 2.2% to 1.9%. Giving every row the
+  macro values of an earlier plan day raises the error of the last test by 17.2%.
+- **Boosted trees without climate and events (46 and 50 variables).** R² of the yearly quantity: from 87.9% to 88.1% on the
+  tests of the choice, from 86.6% to 87.3% on the later tests. R² of the store's weeks: from 33.5% to 27.6%
+  and from 46.2% to 40.2%. Error of the store's yearly total: from 2.1% to 2.3%. Giving every row the
+  macro values of an earlier plan day raises the error of the last test by 11.0%.
+- **Poisson regression (90 and 94 variables).** R² of the yearly quantity: from 86.6% to 87.2% on the
+  tests of the choice, unchanged at 86.9% on the later tests. R² of the store's weeks: from −50.1% to 4.7%
+  and from 4.3% to −3.7%. Error of the store's yearly total: from 4.8% to 4.1%. Giving every row the
+  macro values of an earlier plan day leaves the error of the last test where it was.
+
+On the tests of the choice the group raises the R² of the yearly quantity in all three models, by 0.2 to 0.8 points. For the store's weeks it cuts both ways with the trees: −6.0 to +2.7 points, up in the model with all base groups and down in the one without climate and events. The best of them on the tests of the choice (88.6%, 94 variables) leads the published model (87.8%) by 0.8 points. It is the highest value of all 15 calibrations on record. It is ahead on the later tests as well (87.2% against 86.7%). The lead is inside the spread of the published model between its own tests (5.0 points), which by the rule set before any of this was measured is no ground for a change: the published model stays, and the calibration is one approval away. The regression with the group is on record; both calibrations with boosted trees can feed the client app.
+
+A caution that the tests cannot settle: the trees lean on the group (their error rises by 11.0% and 17.2% without its true values), and through all five years of the data the economy moved one way (on every plan day the unemployment rate stood below its level of a year earlier). The variables therefore also tell the model which year it is, and how they behave at a turn of the cycle is not in this data.
+<!-- macro:end -->
+
 ### A recalibration on a click
 
 1. In the workbench, *New run*: choose the algorithm, the groups of variables
@@ -393,9 +493,10 @@ A run with the default settings is a recalibration of the published model:
 on the same data it must reproduce the published numbers, and its summary
 states the largest difference; with nothing new to file it proposes nothing.
 The first such run on GitHub's servers (3 December 2026) downloaded the
-archive, computed the nine models in 23 minutes, passed the 259 comparisons of
-the second implementation without a difference and reproduced the published
-R² values and the plan with a largest difference of 2.2e-16.
+archive, computed the nine models in 23 minutes, passed the comparisons of
+the second implementation (259 at that version) without a difference and
+reproduced the published R² values and the plan with a largest difference of
+2.2e-16.
 
 When the data grow, the same run computes everything again from the new
 files. Proposals are merged one at a time: each carries its own build of the
@@ -406,11 +507,14 @@ it is run again.
 
 The app explains its model in words and equations. They are written for
 boosted trees with a Poisson loss and for a line made of all three forecasts;
-what it says about the variables is built from the groups in the results. So
-a calibration with other groups of variables can be published, and one with
-another algorithm or another line is measured only: `magazyn promote` refuses
-it, and the run refuses it before computing anything. Publishing another
-algorithm first needs its own description in the app.
+what it says about the variables is built from the groups in the results, and
+it has words for each of the seven groups: with the macro-economic group in
+the results it names the three series, the day they were read and the last
+month a plan could know, and lists their sources. So a calibration with other
+groups of variables can be published, and one with another algorithm or
+another line is measured only: `magazyn promote` refuses it, and the run
+refuses it before computing anything. Publishing another algorithm first
+needs its own description in the app.
 
 ### The same from the command line
 
@@ -552,12 +656,14 @@ the literature list of the method view.
   `plan.json` in both languages (more than 900 checks at four screen widths and
   in both colour schemes). The Excel workbook of the purchase list is
   downloaded and compared cell by cell.
-- **A second implementation.** `checks/verify_plan.py` rebuilds 218 numbers and
+- **A second implementation.** `checks/verify_plan.py` rebuilds 219 numbers and
   arrays from the raw files in its own code, without importing the package:
   the weekly sales, the bound on forecasts, the calendar regression, the three
   forecasts of the weekly shape and their comparison on the tests, the plan,
   the plan by month, the segments, the money, the accuracy by year, month and
   week on tests and on the whole past, the fit and the count of training rows.
+  For a calibration that reads the macro-economic series it also computes the
+  four variables again for the plan and every test (34 comparisons more).
 - **The model is stress-tested, and what broke is written down.** See the
   stress test above.
 - **What a group of variables adds is measured, not assumed.** Scrambling the
@@ -566,7 +672,8 @@ the literature list of the method view.
   the workbench holds the model trained without them.
 - **A calibration is shown only after it was reproduced.** The record of a
   calibration is stamped by `checks/verify_plan.py --record` at zero
-  differences (259 comparisons: the 218 above and 41 values of the record).
+  differences (261 comparisons: the 219 above and 42 values of the record;
+  295 for a calibration that reads the macro-economic series).
   A record without the stamp is not filed, the workbench refuses one, and so
   does the step that makes a calibration the app's input. The record of the
   calibration in use is always the one of the run that is published.
@@ -574,6 +681,11 @@ the literature list of the method view.
   eight tested years, the same bound on forecasts. A group of variables that
   was left out is never shown to the algorithm; a test scrambles the dropped
   columns and must get the same forecast.
+- **A series from outside is read as it had been published.** The
+  macro-economic variables of a plan use the months published before its day,
+  for every training row, every test and the plan; the files are kept with
+  their checksums, and `checks/fetch_macro.py --check` compares them with
+  what FRED serves (see [Macro-economic predictors](#macro-economic-predictors)).
 - **The app's input changes only by approval.** A run proposes; a person
   merges. The workbench page computes nothing and holds no credentials.
 
@@ -603,11 +715,19 @@ Actions runs the whole suite on every push, on Python 3.11, 3.12 and 3.13
 - The workbench does not start a run by itself: a static page cannot hold the
   credentials for that, so the click is on GitHub. Of its three algorithms only
   the published one can feed the app today; the other two are measured.
-- Macro-economic indicators (unemployment, prices, fuel, income) are not among
-  the variables yet, and the horizon is one year. Both are steps for the
-  workbench, with their own limits: an indicator may enter a forecast only as
-  it was known at the origin, publication lag included, and the 277 weeks of
-  data allow four tests of a second year ahead and one of a third.
+- The macro-economic group holds three national series and four variables.
+  They are the series as FRED served them on the day they were read, not the
+  archived releases of each month; the series that are not seasonally
+  adjusted were chosen because the yearly re-estimation of seasonal factors
+  does not touch them, and a later correction of a published value, if there
+  was one, is not undone. There is no series for California or for the
+  store's county, and none for income. The economy moved one way through
+  the five years of data (on every day a plan was drawn the unemployment rate
+  stood below its level of a year earlier), so a model can read these
+  variables as a clock; the tests measure them as they are and the tables
+  show what came out.
+- The horizon is one year. The 277 weeks of data allow four tests of a second
+  year ahead and one of a third; the client app assumes 52 weeks throughout.
 
 Where the method stops short of the literature:
 
@@ -659,6 +779,7 @@ same data, with a two-week horizon and weekly replenishment
 ```
 src/magazyn/
   events.py, climate.py     calendar of history and plan year: events by rule, SNAP days, day length, radiation
+  macro.py, assets/macro/   the macro-economic series as FRED served them, their checksums, the publication rule
   yearmodel.py              model rows without look-ahead, training set, fit, forecasts, fitted values
   yearshape.py              calendar effects, calendar change, the season line; the three forecasts of the weekly shape averaged
   orderplan.py              plan rule, spread of demand, expected and realised effect, money, the plan by month
@@ -672,8 +793,10 @@ src/magazyn/
   pipeline.py, forecast.py, inventory.py, optimize.py, study.py, stockouts.py, ...   the technical analysis
   cli.py                    magazyn plan | app | calibrate | compare | keep | promote | workbench | run | study | stockouts | report | check
 tests/                      local and global tests; tests/data/calendar.csv is the real M5 calendar
-checks/                     verify_plan.py, verify_app.py, verify_workbench.py, approaches.py, sample_size.py, alternatives.py, verify_headline.py
-.github/workflows/          tests.yml (every push), recalibrate.yml (one recalibration, started by hand)
+checks/                     verify_plan.py, verify_app.py, verify_workbench.py, approaches.py, fetch_macro.py, sample_size.py,
+                            alternatives.py, verify_headline.py
+.github/workflows/          tests.yml (every push), recalibrate.yml (one recalibration, started by hand),
+                            macro.yml (the macro-economic files against FRED, started by hand)
 docs/                       the app and the workbench (GitHub Pages serves this folder)
 results/                    plan.json, plan_products.csv, plan_weeks.csv, plan_months.csv, calibrations/ (the stamped records),
                             sample_size.json, alternatives.json
@@ -688,5 +811,10 @@ are not included; `tests/data/calendar.csv` is the M5 calendar file,
 unchanged, and the app in `docs/` holds weekly figures derived from the M5
 files. Typefaces: Instrument Sans (the app) and Barlow (the technical
 report), SIL Open Font License 1.1
-(`src/magazyn/assets/fonts/OFL-InstrumentSans.txt`, `OFL-Barlow.txt`). The app
-is an independent project on public data and is not a Walmart product.
+(`src/magazyn/assets/fonts/OFL-InstrumentSans.txt`, `OFL-Barlow.txt`). The
+macro-economic series in `src/magazyn/assets/macro` are data of the U.S.
+Bureau of Labor Statistics and the U.S. Energy Information Administration,
+retrieved from FRED, Federal Reserve Bank of St. Louis, which marks them
+"Public Domain: Citation Requested"; they are cited in the workbench and,
+when its input uses them, in the app. The app is an independent project on
+public data and is not a Walmart product.

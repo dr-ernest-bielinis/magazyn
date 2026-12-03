@@ -1,0 +1,465 @@
+{
+ "id": "91f11114a4",
+ "code": "learner=glm_poisson;groups=level,assortment,season,climate,events,calendar,macro;line=model,copy,season",
+ "blocked": [
+  "learner"
+ ],
+ "learner": "glm_poisson",
+ "groups": [
+  "level",
+  "assortment",
+  "season",
+  "climate",
+  "events",
+  "calendar",
+  "macro"
+ ],
+ "line": [
+  "model",
+  "copy",
+  "season"
+ ],
+ "generated": "2026-12-03 18:07",
+ "version": "0.8.0",
+ "software": {
+  "python": "3.13.18",
+  "numpy": "2.5.5",
+  "pandas": "2.3.3",
+  "scikit_learn": "1.9.1"
+ },
+ "data": {
+  "store": "CA_1",
+  "state": "CA",
+  "products": 3049,
+  "weeks": 277,
+  "first_week": "2011-01-29",
+  "last_week_end": "2016-05-20",
+  "plan_start": "2016-05-21",
+  "plan_end": "2017-05-19",
+  "horizon": 52,
+  "files": [
+   {
+    "name": "calendar.csv",
+    "sha256": "d12b5914ef03e66649adf5dd9e996e6602251c22b7a6af8f1f7e3aa12f8860f5"
+   },
+   {
+    "name": "sales_train_evaluation.csv",
+    "sha256": "4b4a47c44c38380d2a9168216fea8c9ff2f31b1ddb772f8a0995952a038b8aa0"
+   },
+   {
+    "name": "sell_prices.csv",
+    "sha256": "9da3ad1f8b8ccacdbdc70612191dd375ec24a4ac6625c24b75b3bc60b0bed2ef"
+   }
+  ]
+ },
+ "model": {
+  "spec": {
+   "learner": "glm_poisson",
+   "library": "scikit-learn",
+   "version": "1.9.1",
+   "categorical": [
+    "dept",
+    "cat"
+   ],
+   "estimator": "PoissonRegressor",
+   "loss": "poisson",
+   "link": "log",
+   "alpha": 0.001,
+   "solver": "newton-cholesky",
+   "max_iter": 200,
+   "tail": 0.001
+  },
+  "features": 94,
+  "feature_groups": {
+   "level": 15,
+   "assortment": 4,
+   "season": 24,
+   "climate": 3,
+   "events": 41,
+   "calendar": 3,
+   "macro": 4
+  },
+  "groups_available": {
+   "level": 15,
+   "assortment": 4,
+   "season": 24,
+   "climate": 3,
+   "events": 41,
+   "calendar": 3,
+   "macro": 4
+  },
+  "importance": {
+   "level": {
+    "product_week": 0.28862855513868935,
+    "store_week": 1.4552957178569037
+   },
+   "assortment": {
+    "product_week": 0.007793563930333258,
+    "store_week": 0.3040773079994288
+   },
+   "season": {
+    "product_week": 0.02105396257058323,
+    "store_week": 0.3909190283487163
+   },
+   "climate": {
+    "product_week": 0.004695455319201125,
+    "store_week": 0.05074944163573658
+   },
+   "events": {
+    "product_week": 0.0054258791302559395,
+    "store_week": 0.13144572403102428
+   },
+   "calendar": {
+    "product_week": 0.0005780862360456052,
+    "store_week": -0.0008681012348575878
+   },
+   "macro": {
+    "product_week": 6.318650964076689e-05,
+    "store_week": -0.19255769042217086
+   }
+  },
+  "macro": {
+   "database": "FRED, Federal Reserve Bank of St. Louis",
+   "retrieved": "2026-12-03",
+   "terms": "Public Domain: Citation Requested",
+   "lag_months": 2,
+   "series": [
+    {
+     "id": "UNRATENSA",
+     "title": "Unemployment Rate",
+     "units": "Percent, Not Seasonally Adjusted",
+     "frequency": "Monthly",
+     "source": "U.S. Bureau of Labor Statistics",
+     "release": "Employment Situation",
+     "page": "https://fred.stlouisfed.org/series/UNRATENSA",
+     "file": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=UNRATENSA&cosd=2009-01-01&coed=2017-12-31",
+     "first": "2009-01-01",
+     "last": "2017-12-01",
+     "rows": 108,
+     "bytes": 1650,
+     "sha256": "5a30290e596c180f97be77dbe39de814675573ac26c55bf45443fbc041f5c3be"
+    },
+    {
+     "id": "CPIAUCNS",
+     "title": "Consumer Price Index for All Urban Consumers: All Items in U.S. City Average",
+     "units": "Index 1982-1984=100, Not Seasonally Adjusted",
+     "frequency": "Monthly",
+     "source": "U.S. Bureau of Labor Statistics",
+     "release": "Consumer Price Index",
+     "page": "https://fred.stlouisfed.org/series/CPIAUCNS",
+     "file": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCNS&cosd=2009-01-01&coed=2017-12-31",
+     "first": "2009-01-01",
+     "last": "2017-12-01",
+     "rows": 108,
+     "bytes": 2078,
+     "sha256": "85be71f81675d93511358f4dec40eea26e3bfb6f20279106ff8d1055418d6bb5"
+    },
+    {
+     "id": "GASREGM",
+     "title": "US Regular All Formulations Gas Price",
+     "units": "Dollars per Gallon, Not Seasonally Adjusted",
+     "frequency": "Monthly, End of Period",
+     "source": "U.S. Energy Information Administration",
+     "release": "Gasoline and Diesel Fuel Update",
+     "page": "https://fred.stlouisfed.org/series/GASREGM",
+     "file": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=GASREGM&cosd=2009-01-01&coed=2017-12-31",
+     "first": "2009-01-01",
+     "last": "2017-12-01",
+     "rows": 108,
+     "bytes": 1861,
+     "sha256": "413540aa77bd0f52c48e2286902d2f161286d18453beaff87af67717d4bf19a6"
+    }
+   ],
+   "names": [
+    "macro_unemployment_yoy",
+    "macro_inflation_yoy",
+    "macro_fuel_yoy",
+    "macro_fuel_quarter"
+   ],
+   "plan": {
+    "origin": 277,
+    "day": "2016-05-21",
+    "latest_month": "2016-03",
+    "values": [
+     -0.6333333333333329,
+     0.008525362211427412,
+     -0.2242602460142848,
+     -0.1323427244531299
+    ]
+   },
+   "tests": [
+    {
+     "origin": 134,
+     "day": "2013-08-24",
+     "latest_month": "2013-06",
+     "values": [
+      -0.6000000000000005,
+      0.017544165453768912,
+      0.024285910969332976,
+      0.010320392842773854
+     ]
+    },
+    {
+     "origin": 147,
+     "day": "2013-11-23",
+     "latest_month": "2013-09",
+     "values": [
+      -0.7999999999999998,
+      0.01184925261552161,
+      -0.08594909155989551,
+      -0.010600805986640574
+     ]
+    },
+    {
+     "origin": 160,
+     "day": "2014-02-22",
+     "latest_month": "2013-12",
+     "values": [
+      -0.7999999999999998,
+      0.01501735619618394,
+      -0.01032502339814859,
+      -0.0811729463521373
+     ]
+    },
+    {
+     "origin": 173,
+     "day": "2014-05-24",
+     "latest_month": "2014-03",
+     "values": [
+      -1.1333333333333329,
+      0.015122028757630801,
+      -0.0491540137014523,
+      0.0337933975288784
+     ]
+    },
+    {
+     "origin": 186,
+     "day": "2014-08-23",
+     "latest_month": "2014-06",
+     "values": [
+      -1.299999999999999,
+      0.020723413731670526,
+      0.01803820430794653,
+      0.07767234066675702
+     ]
+    },
+    {
+     "origin": 199,
+     "day": "2014-11-22",
+     "latest_month": "2014-09",
+     "values": [
+      -1.166666666666666,
+      0.01657918675715031,
+      -0.03632570050121695,
+      -0.04849998316699668
+     ]
+    },
+    {
+     "origin": 212,
+     "day": "2015-02-21",
+     "latest_month": "2014-12",
+     "values": [
+      -1.2333333333333343,
+      0.007564932696557447,
+      -0.2532786795508402,
+      -0.19697523877484382
+     ]
+    },
+    {
+     "origin": 225,
+     "day": "2015-05-23",
+     "latest_month": "2015-03",
+     "values": [
+      -1.1000000000000005,
+      -0.0007363739086643228,
+      -0.36036132270573473,
+      -0.23844669441596572
+     ]
+    }
+   ],
+   "training": {
+    "first": "2011-07-30",
+    "last": "2016-05-14",
+    "low": [
+     -1.3000000000000007,
+     -0.001995174461766891,
+     -0.44832660932170587,
+     -0.3222415894389867
+    ],
+    "high": [
+     -0.36666666666666536,
+     0.03868356841040299,
+     0.3201192237846063,
+     0.19197123168596875
+    ]
+   }
+  },
+  "rows": 2347795,
+  "rows_possible": 28337004,
+  "guard": {
+   "factor": 3.0,
+   "plan_weeks": 0,
+   "test_weeks": 0,
+   "test_of_weeks": 1143064
+  },
+  "members_used": [
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3
+  ]
+ },
+ "tests": {
+  "folds": [
+   {
+    "origin": 134,
+    "plan_start": "2013-08-24",
+    "test_end": "2014-08-22",
+    "n": 2449,
+    "year_r2": 0.8681882717888694,
+    "year_wape": 0.29028222318042124,
+    "week_r2": -0.1469541267530703,
+    "week_mape": 0.06191489282170496
+   },
+   {
+    "origin": 147,
+    "plan_start": "2013-11-23",
+    "test_end": "2014-11-21",
+    "n": 2543,
+    "year_r2": 0.8767669579236069,
+    "year_wape": 0.2735421110821185,
+    "week_r2": 0.02905046084079943,
+    "week_mape": 0.04869206300310572
+   },
+   {
+    "origin": 160,
+    "plan_start": "2014-02-22",
+    "test_end": "2015-02-20",
+    "n": 2595,
+    "year_r2": 0.8592668777826731,
+    "year_wape": 0.29086905242684896,
+    "week_r2": 0.3732702001579389,
+    "week_mape": 0.04388627634817707
+   },
+   {
+    "origin": 173,
+    "plan_start": "2014-05-24",
+    "test_end": "2015-05-22",
+    "n": 2705,
+    "year_r2": 0.8817814166186719,
+    "year_wape": 0.2849647559287905,
+    "week_r2": -0.06897191927068791,
+    "week_mape": 0.05404249853575089
+   },
+   {
+    "origin": 186,
+    "plan_start": "2014-08-23",
+    "test_end": "2015-08-21",
+    "n": 2834,
+    "year_r2": 0.8539832997873704,
+    "year_wape": 0.2831827061108091,
+    "week_r2": 0.2432259424235974,
+    "week_mape": 0.04643276369507606
+   },
+   {
+    "origin": 199,
+    "plan_start": "2014-11-22",
+    "test_end": "2015-11-20",
+    "n": 2899,
+    "year_r2": 0.8690597459129282,
+    "year_wape": 0.2815479291107098,
+    "week_r2": 0.12773277939530647,
+    "week_mape": 0.04805399252640574
+   },
+   {
+    "origin": 212,
+    "plan_start": "2015-02-21",
+    "test_end": "2016-02-19",
+    "n": 2949,
+    "year_r2": 0.8732987864128609,
+    "year_wape": 0.28585474710427655,
+    "week_r2": -0.40556555608510947,
+    "week_mape": 0.06830292052744197
+   },
+   {
+    "origin": 225,
+    "plan_start": "2015-05-23",
+    "test_end": "2016-05-20",
+    "n": 3008,
+    "year_r2": 0.8787999026929807,
+    "year_wape": 0.28081974288429296,
+    "week_r2": -0.1152541625953225,
+    "week_mape": 0.05749842163851838
+   }
+  ],
+  "choice_folds": 4
+ },
+ "accuracy": {
+  "year": {
+   "test_r2": 0.8700453914596549,
+   "test_r2_range": [
+    0.8539832997873704,
+    0.8817814166186719
+   ],
+   "test_wape": 0.283838239026767,
+   "test_n": 21982,
+   "train_r2": 0.8705227707825456,
+   "train_wape": 0.2798213435247287,
+   "last_year_r2": 0.8314280343042177,
+   "comparable_r2": 0.867735414361926,
+   "against_last_year": 0.2153820767756328,
+   "choice": {
+    "chosen": 0.8715008810284554,
+    "confirmed": 0.868785433701535,
+    "last": 0.8787999026929807
+   }
+  },
+  "month": {
+   "test_r2": 0.7457339516480376,
+   "test_wape": 0.42681326874699654,
+   "test_n": 285766,
+   "train_r2": 0.7492402770079752,
+   "last_year_r2": 0.5860794241047016,
+   "comparable_r2": 0.7437344654221104,
+   "against_last_year": 0.38088234917146946
+  },
+  "week": {
+   "test_r2": 0.004566702264181502,
+   "test_r2_range": [
+    -0.40556555608510947,
+    0.3732702001579389
+   ],
+   "test_mape": 0.0536029786370226,
+   "train_r2": 0.4982085407329627,
+   "train_mape": 0.04437668401826332,
+   "test_year_error": 0.04127531784138394,
+   "train_year_error": 0.02040693452049258,
+   "fit_r2": 0.9037960569412538,
+   "hindsight_r2": 0.21334395481785728,
+   "choice": {
+    "chosen": 0.04659865374374503,
+    "confirmed": -0.037465249215382024,
+    "last": -0.1152541625953225
+   }
+  }
+ },
+ "plan": {
+  "units": 1671561.0,
+  "value": 5376391.0,
+  "last_year_units": 1618605.0,
+  "products": 3048,
+  "less": 1040,
+  "more": 1305,
+  "same": 693,
+  "new": 10
+ },
+ "checks": {
+  "verify_plan": {
+   "comparisons": 295,
+   "differences": 0
+  }
+ }
+}
